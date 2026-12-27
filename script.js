@@ -1,1618 +1,629 @@
 /* ============================================================
-   ШАХМАТЫ ОНЛАЙН — script.js (исправленная версия)
+   analysis.js — Анализ и редактор позиций + Stockfish WASM
    ============================================================ */
 (function () {
   'use strict';
 
-  const PIECE_UNICODE = {
-    'K':'♔','Q':'♕','R':'♖','B':'♗','N':'♘','P':'♙',
-    'k':'♚','q':'♛','r':'♜','b':'♝','n':'♞','p':'♟'
-  };
-  const PIECE_VALUES = { p:100, n:320, b:330, r:500, q:900, k:20000 };
   const FILES = 'abcdefgh';
   const RANKS = '12345678';
-
-  const DEFAULT_AVATAR = 'data:image/svg+xml;utf8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
-    '<rect width="64" height="64" fill="#262c3a"/>' +
-    '<text x="32" y="46" font-size="38" text-anchor="middle" fill="#9aa3b7">♟</text>' +
-    '</svg>'
-  );
-
-  const PST = {
-    p:[0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50,
-       10,10,20,30,30,20,10,10, 5,5,10,25,25,10,5,5,
-       0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5,
-       5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0],
-    n:[-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40,
-       -30,0,10,15,15,10,0,-30, -30,5,15,20,20,15,5,-30,
-       -30,0,15,20,20,15,0,-30, -30,5,10,15,15,10,5,-30,
-       -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-30,-30,-30,-40,-50],
-    b:[-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10,
-       -10,0,5,10,10,5,0,-10, -10,5,5,10,10,5,5,-10,
-       -10,0,10,10,10,10,0,-10, -10,10,10,10,10,10,10,-10,
-       -10,5,0,0,0,0,5,-10, -20,-10,-10,-10,-10,-10,-10,-20],
-    r:[0,0,0,0,0,0,0,0, 5,10,10,10,10,10,10,5,
-       -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5,
-       -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5,
-       -5,0,0,0,0,0,0,-5, 0,0,0,5,5,0,0,0],
-    q:[-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10,
-       -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5,
-       0,0,5,5,5,5,0,-5, -10,5,5,5,5,5,0,-10,
-       -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20],
-    k:[-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30,
-       -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30,
-       -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10,
-       20,20,0,0,0,0,20,20, 20,30,10,0,0,10,30,20]
+  const PIECE_UNICODE = {
+    K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',
+    k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'
   };
-
   const isWhite = p => !!p && p === p.toUpperCase();
   const colorOf = p => isWhite(p) ? 'w' : 'b';
   const idx = (f, r) => r * 8 + f;
   const fileOf = i => i % 8;
   const rankOf = i => (i / 8) | 0;
-  const sqName = i => FILES[fileOf(i)] + RANKS[rankOf(i)];
   const other = c => c === 'w' ? 'b' : 'w';
+  const $ = id => document.getElementById(id);
 
-  function initialBoard() {
-    const b = new Array(64).fill(null);
-    'RNBQKBNR'.split('').forEach((p, i) => b[i] = p);
-    for (let i = 8; i < 16; i++) b[i] = 'P';
-    for (let i = 48; i < 56; i++) b[i] = 'p';
-    'rnbqkbnr'.split('').forEach((p, i) => b[56 + i] = p);
-    return b;
-  }
-  function newState() {
-    return {
-      board: initialBoard(), turn: 'w',
-      castling: { wK:true, wQ:true, bK:true, bQ:true },
-      ep: null, halfmove: 0
+  const STOCKFISH_URL = 'stockfish-19-lite-single.js';
+
+  let editBoard = new Array(64).fill(null);
+  let editTurn = 'w';
+  let editCastling = { wK:true, wQ:true, bK:true, bQ:true };
+  let editEp = null;
+  let editHalfmove = 0;
+  let editFullmove = 1;
+  let selectedPiece = 'P';
+  let engine = null;
+  let engineReady = false;
+  let engineLines = [];
+  let bestMoveUci = null;
+  let engineThinking = false;
+
+  function getAnalysisPieceValue(code) {
+    const isValid = v => {
+      if (typeof v !== 'string') return false;
+      const t = v.trim();
+      if (!t) return false;
+      if (t.startsWith('data:') && t.length < 50) return false;
+      return true;
     };
-  }
-  function cloneState(s) {
-    return { board: s.board.slice(), turn: s.turn, castling: { ...s.castling }, ep: s.ep, halfmove: s.halfmove };
+
+    if (typeof window.__chessGetPieceValue === 'function') {
+      try {
+        const v = window.__chessGetPieceValue(code);
+        if (isValid(v)) return v;
+      } catch {}
+    }
+    try {
+      const setId = localStorage.getItem('chess_piece_set') || 'classic';
+      const custom = JSON.parse(localStorage.getItem('chess_piece_sets') || '[]');
+      const all = [
+        { id: 'classic', pieces: {
+            K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',
+            k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟' } },
+        { id: 'inverted', pieces: {
+            K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟',
+            k:'♔',q:'♕',r:'♖',b:'♗',n:'♘',p:'♙' } },
+        ...custom
+      ];
+      const set = all.find(s => s.id === setId) || all[0];
+      const v = set && set.pieces && set.pieces[code];
+      if (isValid(v)) return v;
+    } catch {}
+    return PIECE_UNICODE[code];
   }
 
-  function isAttacked(state, square, byColor) {
-    const { board } = state;
-    const f = fileOf(square), r = rankOf(square);
-    const pawnDir = byColor === 'w' ? 1 : -1;
-    for (const df of [-1, 1]) {
-      const pf = f + df, pr = r - pawnDir;
-      if (pf>=0 && pf<8 && pr>=0 && pr<8) {
-        const p = board[idx(pf, pr)];
-        if (p && p.toLowerCase()==='p' && colorOf(p)===byColor) return true;
-      }
+  function renderAnalysisPiece(el, code) {
+    el.innerHTML = '';
+    const v = getAnalysisPieceValue(code);
+    if (typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http'))) {
+      const img = document.createElement('img');
+      img.className = 'piece-img';
+      img.style.width = '100%';
+      img.style.height = '100%';
+      img.style.objectFit = 'contain';
+      img.style.display = 'block';
+      img.alt = code;
+      img.dataset.fallback = PIECE_UNICODE[code];
+
+      let done = false;
+      const fallback = () => {
+        if (done) return;
+        done = true;
+        img.remove();
+        el.textContent = PIECE_UNICODE[code];
+      };
+      img.onerror = fallback;
+      img.onload = () => { if (img.naturalWidth === 0) fallback(); };
+      img.src = v;
+      el.appendChild(img);
+
+      setTimeout(() => {
+        if (!done && img.isConnected && img.naturalWidth === 0) fallback();
+      }, 300);
+    } else {
+      el.textContent = PIECE_UNICODE[code];
     }
-    for (const [df,dr] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
-      const nf = f+df, nr = r+dr;
-      if (nf>=0 && nf<8 && nr>=0 && nr<8) {
-        const p = board[idx(nf, nr)];
-        if (p && p.toLowerCase()==='n' && colorOf(p)===byColor) return true;
-      }
-    }
-    for (const [df,dr] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) {
-      const nf = f+df, nr = r+dr;
-      if (nf>=0 && nf<8 && nr>=0 && nr<8) {
-        const p = board[idx(nf, nr)];
-        if (p && p.toLowerCase()==='k' && colorOf(p)===byColor) return true;
-      }
-    }
-    const dirs = [[-1,-1,'bq'],[-1,1,'bq'],[1,-1,'bq'],[1,1,'bq'],
-                  [-1,0,'rq'],[1,0,'rq'],[0,-1,'rq'],[0,1,'rq']];
-    for (const [df, dr, types] of dirs) {
-      let nf = f+df, nr = r+dr;
-      while (nf>=0 && nf<8 && nr>=0 && nr<8) {
-        const p = board[idx(nf, nr)];
-        if (p) {
-          if (colorOf(p)===byColor && types.includes(p.toLowerCase())) return true;
-          break;
-        }
-        nf += df; nr += dr;
-      }
-    }
-    return false;
   }
 
-  function generateMoves(state, color) {
+  function boardToFen(board) {
+    let fen = '';
+    for (let r = 7; r >= 0; r--) {
+      let empty = 0;
+      for (let f = 0; f < 8; f++) {
+        const p = board[idx(f, r)];
+        if (!p) { empty++; continue; }
+        if (empty) { fen += empty; empty = 0; }
+        fen += p;
+      }
+      if (empty) fen += empty;
+      if (r > 0) fen += '/';
+    }
+    return fen;
+  }
+
+  function fenToBoard(fen) {
+    const parts = fen.trim().split(/\s+/);
+    const board = new Array(64).fill(null);
+    const rows = parts[0].split('/');
+    if (rows.length !== 8) throw new Error('FEN: нужно 8 рядов');
+    for (let r = 0; r < 8; r++) {
+      let f = 0;
+      for (const ch of rows[7 - r]) {
+        if (/\d/.test(ch)) { f += parseInt(ch, 10); continue; }
+        if (!'KQRBNPkqrbnp'.includes(ch)) throw new Error('FEN: неизвестная фигура ' + ch);
+        if (f > 7) throw new Error('FEN: переполнение ряда');
+        board[idx(f, r)] = ch;
+        f++;
+      }
+      if (f !== 8) throw new Error('FEN: ряд не равен 8');
+    }
+    return board;
+  }
+
+  function fullFen() {
+    const cast = ((editCastling.wK?'K':'') + (editCastling.wQ?'Q':'') +
+                  (editCastling.bK?'k':'') + (editCastling.bQ?'q':'')) || '-';
+    return [
+      boardToFen(editBoard),
+      editTurn,
+      cast,
+      editEp !== null ? (FILES[fileOf(editEp)] + RANKS[rankOf(editEp)]) : '-',
+      editHalfmove,
+      editFullmove
+    ].join(' ');
+  }
+
+  function loadFen(fen) {
+    const parts = fen.trim().split(/\s+/);
+    editBoard = fenToBoard(parts[0]);
+    editTurn = parts[1] === 'b' ? 'b' : 'w';
+    const cast = parts[2] || '-';
+    editCastling = {
+      wK: cast.includes('K'), wQ: cast.includes('Q'),
+      bK: cast.includes('k'), bQ: cast.includes('q')
+    };
+    const ep = parts[3] || '-';
+    editEp = (ep !== '-' && ep.length === 2 && FILES.includes(ep[0]) && RANKS.includes(ep[1]))
+      ? idx(FILES.indexOf(ep[0]), RANKS.indexOf(ep[1])) : null;
+    editHalfmove = parseInt(parts[4] || '0', 10) || 0;
+    editFullmove = parseInt(parts[5] || '1', 10) || 1;
+    syncEditorControls();
+    renderEditorBoard();
+  }
+
+  function pseudoMoves(board, color) {
     const moves = [];
-    const { board, castling, ep } = state;
-    const c = color || state.turn;
     for (let i = 0; i < 64; i++) {
       const p = board[i];
-      if (!p || colorOf(p) !== c) continue;
-      const t = p.toLowerCase();
-      const f = fileOf(i), r = rankOf(i);
+      if (!p || colorOf(p) !== color) continue;
+      const t = p.toLowerCase(), f = fileOf(i), r = rankOf(i);
       if (t === 'p') {
-        const dir = c==='w' ? 1 : -1;
-        const startR = c==='w' ? 1 : 6;
-        const promoR = c==='w' ? 7 : 0;
-        const f1 = i + dir*8;
-        if (f1>=0 && f1<64 && !board[f1]) {
-          if (rankOf(f1)===promoR)
-            for (const pr of ['Q','R','B','N']) moves.push({from:i,to:f1,promo:pr.toLowerCase(),color:c});
-          else moves.push({from:i,to:f1,color:c});
-          if (r===startR) {
-            const f2 = i + dir*16;
-            if (!board[f2]) moves.push({from:i,to:f2,color:c});
+        const dir = color === 'w' ? 1 : -1;
+        const startR = color === 'w' ? 1 : 6;
+        const promoR = color === 'w' ? 7 : 0;
+        const f1 = i + dir * 8;
+        if (f1 >= 0 && f1 < 64 && !board[f1]) {
+          if (rankOf(f1) === promoR) for (const pr of ['q','r','b','n']) moves.push({from:i,to:f1,promo:pr});
+          else moves.push({from:i,to:f1});
+          if (r === startR) {
+            const f2 = i + dir * 16;
+            if (!board[f2]) moves.push({from:i,to:f2});
           }
         }
-        for (const df of [-1,1]) {
-          const nf = f+df; if (nf<0||nf>7) continue;
-          const c1 = i + dir*8 + df;
-          if (c1<0||c1>63) continue;
+        for (const df of [-1, 1]) {
+          const nf = f + df; if (nf < 0 || nf > 7) continue;
+          const c1 = i + dir * 8 + df; if (c1 < 0 || c1 > 63) continue;
           const tp = board[c1];
-          if (tp && colorOf(tp)!==c) {
-            if (rankOf(c1)===promoR)
-              for (const pr of ['Q','R','B','N']) moves.push({from:i,to:c1,promo:pr.toLowerCase(),color:c});
-            else moves.push({from:i,to:c1,color:c});
-          } else if (c1===ep && !tp) {
-            moves.push({from:i,to:c1,ep:true,color:c});
+          if (tp && colorOf(tp) !== color) {
+            if (rankOf(c1) === promoR) for (const pr of ['q','r','b','n']) moves.push({from:i,to:c1,promo:pr});
+            else moves.push({from:i,to:c1});
           }
         }
       } else if (t === 'n') {
         for (const [df,dr] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
-          const nf = f+df, nr = r+dr;
-          if (nf<0||nf>7||nr<0||nr>7) continue;
+          const nf=f+df,nr=r+dr; if (nf<0||nf>7||nr<0||nr>7) continue;
           const q = idx(nf,nr), tp = board[q];
-          if (!tp || colorOf(tp)!==c) moves.push({from:i,to:q,color:c});
+          if (!tp || colorOf(tp) !== color) moves.push({from:i,to:q});
         }
-      } else if (t==='b' || t==='r' || t==='q') {
+      } else if (t === 'b' || t === 'r' || t === 'q') {
         const dirs = [];
-        if (t==='b'||t==='q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
-        if (t==='r'||t==='q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+        if (t === 'b' || t === 'q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+        if (t === 'r' || t === 'q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
         for (const [df,dr] of dirs) {
-          let nf=f+df, nr=r+dr;
+          let nf=f+df,nr=r+dr;
           while (nf>=0&&nf<8&&nr>=0&&nr<8) {
             const q = idx(nf,nr), tp = board[q];
-            if (!tp) moves.push({from:i,to:q,color:c});
-            else { if (colorOf(tp)!==c) moves.push({from:i,to:q,color:c}); break; }
+            if (!tp) moves.push({from:i,to:q});
+            else { if (colorOf(tp)!==color) moves.push({from:i,to:q}); break; }
             nf+=df; nr+=dr;
           }
         }
       } else if (t === 'k') {
         for (const [df,dr] of [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]]) {
-          const nf=f+df, nr=r+dr;
-          if (nf<0||nf>7||nr<0||nr>7) continue;
+          const nf=f+df,nr=r+dr; if (nf<0||nf>7||nr<0||nr>7) continue;
           const q = idx(nf,nr), tp = board[q];
-          if (!tp || colorOf(tp)!==c) moves.push({from:i,to:q,color:c});
-        }
-        const homeR = c==='w' ? 0 : 7;
-        const kingSq = idx(4, homeR);
-        if (i === kingSq) {
-          if (castling[c+'K'] && !board[idx(5,homeR)] && !board[idx(6,homeR)]) {
-            const rk = board[idx(7,homeR)];
-            if (rk && rk.toLowerCase()==='r' && colorOf(rk)===c &&
-                !isAttacked(state, idx(4,homeR), other(c)) &&
-                !isAttacked(state, idx(5,homeR), other(c)) &&
-                !isAttacked(state, idx(6,homeR), other(c)))
-              moves.push({from:i,to:idx(6,homeR),castle:'K',color:c});
-          }
-          if (castling[c+'Q'] && !board[idx(3,homeR)] && !board[idx(2,homeR)] && !board[idx(1,homeR)]) {
-            const rk = board[idx(0,homeR)];
-            if (rk && rk.toLowerCase()==='r' && colorOf(rk)===c &&
-                !isAttacked(state, idx(4,homeR), other(c)) &&
-                !isAttacked(state, idx(3,homeR), other(c)) &&
-                !isAttacked(state, idx(2,homeR), other(c)))
-              moves.push({from:i,to:idx(2,homeR),castle:'Q',color:c});
-          }
+          if (!tp || colorOf(tp) !== color) moves.push({from:i,to:q});
         }
       }
     }
     return moves;
   }
 
-  function makeMove(state, move) {
-    const b = state.board;
-    const piece = b[move.from];
-    const undo = {
-      move, captured: b[move.to], ep: state.ep,
-      castling: { ...state.castling }, halfmove: state.halfmove,
-      turn: state.turn, rookMove: null, epCapture: null, epCaptureIdx: -1
-    };
-    b[move.to] = move.promo
-      ? (isWhite(piece) ? move.promo.toUpperCase() : move.promo)
-      : piece;
-    b[move.from] = null;
-    if (move.ep) {
-      const capIdx = move.to + (isWhite(piece) ? -8 : 8);
-      undo.epCapture = b[capIdx];
-      undo.epCaptureIdx = capIdx;
-      b[capIdx] = null;
-    }
-    if (move.castle) {
-      const homeR = isWhite(piece) ? 0 : 7;
-      if (move.castle === 'K') {
-        b[idx(5,homeR)] = b[idx(7,homeR)]; b[idx(7,homeR)] = null;
-        undo.rookMove = { from: idx(7,homeR), to: idx(5,homeR) };
-      } else {
-        b[idx(3,homeR)] = b[idx(0,homeR)]; b[idx(0,homeR)] = null;
-        undo.rookMove = { from: idx(0,homeR), to: idx(3,homeR) };
-      }
-    }
-    const c = state.turn;
-    if (piece.toLowerCase() === 'k') { state.castling[c+'K'] = false; state.castling[c+'Q'] = false; }
-    if (move.from === 0 || move.to === 0) state.castling.wQ = false;
-    if (move.from === 7 || move.to === 7) state.castling.wK = false;
-    if (move.from === 56 || move.to === 56) state.castling.bQ = false;
-    if (move.from === 63 || move.to === 63) state.castling.bK = false;
-    if (piece.toLowerCase() === 'p' && Math.abs(rankOf(move.to) - rankOf(move.from)) === 2)
-      state.ep = (move.from + move.to) / 2;
-    else state.ep = null;
-    if (piece.toLowerCase() === 'p' || undo.captured || move.ep) state.halfmove = 0;
-    else state.halfmove++;
-    state.turn = other(state.turn);
-    return undo;
+  function applyMove(board, move) {
+    const p = board[move.from];
+    board[move.to] = move.promo
+      ? (isWhite(p) ? move.promo.toUpperCase() : move.promo)
+      : p;
+    board[move.from] = null;
   }
 
-  function unmakeMove(state, undo) {
-    const b = state.board;
-    const { move } = undo;
-    const piece = b[move.to];
-    b[move.from] = move.promo ? (isWhite(piece) ? 'P' : 'p') : piece;
-    b[move.to] = undo.captured;
-    if (move.ep) {
-      b[undo.epCaptureIdx] = undo.epCapture;
-      b[move.to] = null;
+  function parseSan(board, color, san) {
+    san = san.replace(/[+#!?]+$/g, '');
+    if (san === 'O-O' || san === '0-0') {
+      const hr = color === 'w' ? 0 : 7;
+      const moves = pseudoMoves(board, color);
+      return moves.find(m => m.from === idx(4,hr) && m.to === idx(6,hr));
     }
-    if (undo.rookMove) {
-      b[undo.rookMove.from] = b[undo.rookMove.to];
-      b[undo.rookMove.to] = null;
+    if (san === 'O-O-O' || san === '0-0-0') {
+      const hr = color === 'w' ? 0 : 7;
+      const moves = pseudoMoves(board, color);
+      return moves.find(m => m.from === idx(4,hr) && m.to === idx(2,hr));
     }
-    state.ep = undo.ep;
-    state.castling = undo.castling;
-    state.halfmove = undo.halfmove;
-    state.turn = undo.turn;
-  }
-
-  function findKing(board, color) {
-    const target = color === 'w' ? 'K' : 'k';
-    for (let i = 0; i < 64; i++) if (board[i] === target) return i;
-    return -1;
-  }
-  function inCheck(state, color) {
-    const k = findKing(state.board, color);
-    if (k === -1) return false;
-    return isAttacked(state, k, other(color));
-  }
-  function legalMoves(state, color) {
-    const c = color || state.turn;
-    const out = [];
-    for (const m of generateMoves(state, c)) {
-      const u = makeMove(state, m);
-      if (!inCheck(state, c)) out.push(m);
-      unmakeMove(state, u);
-    }
-    return out;
-  }
-
-  function evaluate(state) {
-    let score = 0;
-    for (let i = 0; i < 64; i++) {
-      const p = state.board[i];
-      if (!p) continue;
-      const t = p.toLowerCase();
-      const w = isWhite(p);
-      const f = i % 8, r = (i / 8) | 0;
-      const pstIdx = w ? ((7 - r) * 8 + f) : (r * 8 + f);
-      score += (w ? 1 : -1) * (PIECE_VALUES[t] + PST[t][pstIdx]);
-    }
-    return score;
-  }
-
-  function negamax(state, depth, alpha, beta) {
-    if (depth === 0) {
-      const ev = evaluate(state);
-      return state.turn === 'w' ? ev : -ev;
-    }
-    const moves = legalMoves(state);
-    if (moves.length === 0) {
-      if (inCheck(state, state.turn)) return -100000 + (10 - depth);
-      return 0;
-    }
-    moves.sort((a, b) => {
-      const ca = state.board[a.to] ? PIECE_VALUES[state.board[a.to].toLowerCase()] : 0;
-      const cb = state.board[b.to] ? PIECE_VALUES[state.board[b.to].toLowerCase()] : 0;
-      return cb - ca;
+    let promo = null;
+    const pm = san.match(/=([QRBN])$/i);
+    if (pm) { promo = pm[1].toLowerCase(); san = san.slice(0, -2); }
+    const mm = san.match(/^([KQRBN])?([a-h])?([1-8])?x?([a-h][1-8])$/);
+    if (!mm) return null;
+    const piece = (mm[1] || 'P').toLowerCase();
+    const fromFile = mm[2] ? FILES.indexOf(mm[2]) : null;
+    const fromRank = mm[3] ? RANKS.indexOf(mm[3]) : null;
+    const to = idx(FILES.indexOf(mm[4][0]), RANKS.indexOf(mm[4][1]));
+    const moves = pseudoMoves(board, color);
+    const cand = moves.filter(m => {
+      const p = board[m.from];
+      if (!p || p.toLowerCase() !== piece) return false;
+      if (m.to !== to) return false;
+      if (fromFile !== null && fileOf(m.from) !== fromFile) return false;
+      if (fromRank !== null && rankOf(m.from) !== fromRank) return false;
+      if (promo && (m.promo || 'q') !== promo) return false;
+      return true;
     });
-    let best = -Infinity;
-    for (const m of moves) {
-      const u = makeMove(state, m);
-      const ev = -negamax(state, depth - 1, -beta, -alpha);
-      unmakeMove(state, u);
-      if (ev > best) best = ev;
-      if (ev > alpha) alpha = ev;
-      if (beta <= alpha) break;
+    return cand[0] || null;
+  }
+
+  function exportPgn() {
+    const hist = (window.__chessGetMoveHistory && window.__chessGetMoveHistory()) ||
+                 window.__chessMoveHistory || [];
+    if (!hist.length) return '[Event "Chess.us"]\n[Result "*"]\n\n*';
+    let pgn = '[Event "Chess.us"]\n[Site "Chess.us"]\n[Date "' +
+      new Date().toISOString().slice(0,10).replace(/-/g,'.') + '"]\n[Result "*"]\n\n';
+    let line = '';
+    for (let i = 0; i < hist.length; i++) {
+      if (i % 2 === 0) line += (Math.floor(i/2)+1) + '. ';
+      line += (hist[i].san || '?') + ' ';
+      if (line.length > 80) { pgn += line + '\n'; line = ''; }
     }
-    return best;
+    pgn += line + '*';
+    return pgn;
   }
 
-  function findBestMove(state, depth, randomness) {
-    const moves = legalMoves(state);
-    if (!moves.length) return null;
-    if (randomness >= 1) return moves[Math.floor(Math.random() * moves.length)];
-    const scored = [];
-    let alpha = -Infinity;
-    for (const m of moves) {
-      const u = makeMove(state, m);
-      const ev = -negamax(state, depth - 1, -Infinity, -alpha);
-      unmakeMove(state, u);
-      scored.push({ move: m, score: ev });
-      if (ev > alpha) alpha = ev;
+  function importPgn(text) {
+    let body = text.replace(/\[[^\]]*\]/g, '').replace(/\{[^}]*\}/g, '').trim();
+    body = body.replace(/\s*(1-0|0-1|1\/2-1\/2|\*)\s*$/, '');
+    const tokens = body.split(/\s+/).filter(t => t && !/^\d+\.+$/.test(t));
+    const board = new Array(64).fill(null);
+    'RNBQKBNR'.split('').forEach((p,i) => board[i] = p);
+    for (let i = 8; i < 16; i++) board[i] = 'P';
+    for (let i = 48; i < 56; i++) board[i] = 'p';
+    'rnbqkbnr'.split('').forEach((p,i) => board[56+i] = p);
+    let color = 'w';
+    let applied = 0;
+    for (const tok of tokens) {
+      const clean = tok.replace(/^\d+\.+/, '');
+      if (!clean) continue;
+      const move = parseSan(board, color, clean);
+      if (!move) continue;
+      applyMove(board, move);
+      color = other(color);
+      applied++;
     }
-    scored.sort((a, b) => b.score - a.score);
-    if (randomness > 0 && Math.random() < randomness) {
-      const top = scored.slice(0, Math.min(3, scored.length));
-      return top[Math.floor(Math.random() * top.length)].move;
-    }
-    return scored[0].move;
+    editBoard = board;
+    editTurn = color;
+    editCastling = { wK:true, wQ:true, bK:true, bQ:true };
+    editEp = null;
+    editHalfmove = 0;
+    editFullmove = 1;
+    syncEditorControls();
+    renderEditorBoard();
+    return applied;
   }
 
-  function moveToSAN(state, move) {
-    const piece = state.board[move.from];
-    const t = piece.toLowerCase();
-    let san = '';
-    if (move.castle === 'K') san = 'O-O';
-    else if (move.castle === 'Q') san = 'O-O-O';
-    else {
-      if (t !== 'p') {
-        san += piece.toUpperCase();
-        const all = legalMoves(state);
-        const rivals = [];
-        for (const m of all) {
-          if (m.to === move.to && m.from !== move.from) {
-            const p = state.board[m.from];
-            if (p && p.toLowerCase() === t) rivals.push(m);
-          }
-        }
-        if (rivals.length) {
-          const sameF = rivals.some(m => fileOf(m.from) === fileOf(move.from));
-          const sameR = rivals.some(m => rankOf(m.from) === rankOf(move.from));
-          if (!sameF) san += FILES[fileOf(move.from)];
-          else if (!sameR) san += RANKS[rankOf(move.from)];
-          else san += FILES[fileOf(move.from)] + RANKS[rankOf(move.from)];
-        }
-      }
-      if (state.board[move.to] || move.ep) {
-        if (t === 'p') san += FILES[fileOf(move.from)];
-        san += 'x';
-      }
-      san += sqName(move.to);
-      if (move.promo) san += '=' + move.promo.toUpperCase();
-    }
-    const u = makeMove(state, move);
-    const chk = inCheck(state, state.turn);
-    const nm = legalMoves(state);
-    unmakeMove(state, u);
-    if (chk && nm.length === 0) san += '#';
-    else if (chk) san += '+';
-    return san;
-  }
-
-  let state = null;
-  let selectedSq = null;
-  let legalMovesList = [];
-  let lastMove = null;
-  let myColor = 'w';
-  let mode = null;
-  let botLevel = null;
-  let gameOver = false;
-  let moveHistory = [];
-  let roomCode = null;
-  let mqttClient = null;
-  let mqttMsgHandler = null;
-  let myId = 'p' + Math.random().toString(36).slice(2, 10);
-  let myInfo = { name: 'Вы', avatar: '' };
-  let oppInfo = { name: 'Соперник', avatar: '' };
-  let chatMessages = [];
-  let boardFlipped = false;
-  let drawOfferPending = false;
-  let mmTimer = null;
-  let mmHandler = null;
-
-  const $ = id => document.getElementById(id);
-
-  const DEFAULT_PIECE_SETS = [
-    { id: 'classic', name: 'Классика', builtin: true,
-      pieces: { K:'♔', Q:'♕', R:'♖', B:'♗', N:'♘', P:'♙',
-                k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟' } },
-    { id: 'inverted', name: 'Инверсия', builtin: true,
-      pieces: { K:'♚', Q:'♛', R:'♜', B:'♝', N:'♞', P:'♟',
-                k:'♔', q:'♕', r:'♖', b:'♗', n:'♘', p:'♙' } }
-  ];
-
-  function loadPieceSets() {
-    try { return JSON.parse(localStorage.getItem('chess_piece_sets') || '[]'); }
-    catch { return []; }
-  }
-  function savePieceSets(sets) {
-    localStorage.setItem('chess_piece_sets', JSON.stringify(sets));
-  }
-  function allPieceSets() {
-    return [...DEFAULT_PIECE_SETS, ...loadPieceSets()];
-  }
-  function getActiveSetId() {
-    return localStorage.getItem('chess_piece_set') || 'classic';
-  }
-  function getActiveSet() {
-    return allPieceSets().find(s => s.id === getActiveSetId()) || DEFAULT_PIECE_SETS[0];
-  }
-  function setActiveSet(id) {
-    localStorage.setItem('chess_piece_set', id);
-  }
-  function initPieceSets() {
-    if (localStorage.getItem('chess_piece_set')) return;
-    const oldPieces = (() => {
-      try { return JSON.parse(localStorage.getItem('chess_pieces') || '{}'); }
-      catch { return {}; }
-    })();
-    if (Object.keys(oldPieces).length > 0) {
-      const id = 'set_migrated_' + Date.now();
-      const sets = loadPieceSets();
-      sets.push({ id, name: 'Мои фигуры', pieces: oldPieces });
-      savePieceSets(sets);
-      setActiveSet(id);
-    } else {
-      setActiveSet('classic');
-    }
-  }
-  function pieceValueInSet(set, code) {
-    if (set && set.pieces && set.pieces[code]) return set.pieces[code];
-    return PIECE_UNICODE[code];
-  }
-  function getPieceValue(code) {
-    return pieceValueInSet(getActiveSet(), code);
-  }
-  function renderPieceContent(pc, code) {
-    const v = getPieceValue(code);
-    if (typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http'))) {
-      const img = document.createElement('img');
-      img.className = 'piece-img';
-      img.src = v;
-      img.dataset.fallback = PIECE_UNICODE[code];
-      img.onerror = () => { img.remove(); pc.textContent = PIECE_UNICODE[code]; };
-      pc.appendChild(img);
-    } else {
-      pc.textContent = v;
-    }
-  }
-
-  const DEFAULT_THEMES = [
-    { id: 'green',  name: 'Зелёная',    light: '#eef0d5', dark: '#7b9d63' },
-    { id: 'brown',  name: 'Коричневая', light: '#f0d9b5', dark: '#b58863' },
-    { id: 'blue',   name: 'Синяя',      light: '#dee3e6', dark: '#8ca2ad' },
-    { id: 'purple', name: 'Фиолетовая', light: '#e8e0f5', dark: '#8474a1' },
-    { id: 'gray',   name: 'Серая',      light: '#eaeaea', dark: '#8b8b8b' },
-    { id: 'night',  name: 'Ночная',     light: '#c5c8d1', dark: '#4a4e5c' },
-    { id: 'coral',  name: 'Коралл',     light: '#ffe4d6', dark: '#d97757' }
-  ];
-
-  function loadCustomThemes() {
-    try { return JSON.parse(localStorage.getItem('chess_themes') || '[]'); }
-    catch { return []; }
-  }
-  function saveCustomThemes(themes) {
-    localStorage.setItem('chess_themes', JSON.stringify(themes));
-  }
-  function allThemes() {
-    return [...DEFAULT_THEMES, ...loadCustomThemes()];
-  }
-  function getSelectedThemeId() {
-    return localStorage.getItem('chess_theme') || 'green';
-  }
-  function applyTheme(id) {
-    const t = allThemes().find(x => x.id === id) || DEFAULT_THEMES[0];
-    document.documentElement.style.setProperty('--light', t.light);
-    document.documentElement.style.setProperty('--dark', t.dark);
-    localStorage.setItem('chess_theme', t.id);
-    localStorage.setItem('chess_light', t.light);
-    localStorage.setItem('chess_dark', t.dark);
-  }
-  function initThemes() {
-    const selected = localStorage.getItem('chess_theme');
-    const oldL = localStorage.getItem('chess_light');
-    const oldD = localStorage.getItem('chess_dark');
-    if (selected) {
-      applyTheme(selected);
-    } else if (oldL && oldD && (oldL !== '#eef0d5' || oldD !== '#7b9d63')) {
-      const id = 'theme_migrated_' + Date.now();
-      const themes = loadCustomThemes();
-      themes.push({ id, name: 'Моя тема', light: oldL, dark: oldD });
-      saveCustomThemes(themes);
-      applyTheme(id);
-    } else {
-      applyTheme('green');
-    }
-  }
-
-  function renderBoard() {
-    if (!state) return;
-    const boardEl = $('board');
-    boardEl.innerHTML = '';
-    const ranks = boardFlipped ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
-    const files = boardFlipped ? [7,6,5,4,3,2,1,0] : [0,1,2,3,4,5,6,7];
-
-    for (const r of ranks) {
-      for (const f of files) {
+  function renderEditorBoard() {
+    const el = $('anBoard');
+    if (!el) return;
+    el.innerHTML = '';
+    for (let r = 7; r >= 0; r--) {
+      for (let f = 0; f < 8; f++) {
         const i = idx(f, r);
         const sq = document.createElement('div');
         sq.className = 'sq ' + (((f + r) % 2 === 1) ? 'light' : 'dark');
         sq.dataset.idx = i;
-
-        const p = state.board[i];
+        const p = editBoard[i];
         if (p) {
           const pc = document.createElement('div');
-          pc.className = 'pc ' + (isWhite(p) ? 'w' : 'b');
-          renderPieceContent(pc, p);
+          pc.className = 'pc anPieceSym';
+          renderAnalysisPiece(pc, p);
           sq.appendChild(pc);
         }
-
-        if (lastMove && (lastMove.from === i || lastMove.to === i))
-          sq.classList.add('last');
-        if (selectedSq === i) sq.classList.add('sel');
-        if (p && p.toLowerCase() === 'k' && inCheck(state, colorOf(p)))
-          sq.classList.add('check');
-
-        if (selectedSq !== null) {
-          const target = legalMovesList.find(m => m.from === selectedSq && m.to === i);
-          if (target) {
-            if (target.ep) {
-              sq.classList.add('ep-target');
-              const victimIdx = i + (isWhite(state.board[selectedSq]) ? -8 : 8);
-              const victimSq = boardEl.querySelector(`[data-idx="${victimIdx}"]`);
-              if (victimSq) victimSq.classList.add('ep-victim');
-              const dot = document.createElement('div');
-              dot.className = 'cap';
-              sq.appendChild(dot);
-            } else if (p && colorOf(p) !== colorOf(state.board[selectedSq])) {
-              const cap = document.createElement('div');
-              cap.className = 'cap';
-              sq.appendChild(cap);
-            } else {
-              const dot = document.createElement('div');
-              dot.className = 'move-dot';
-              sq.appendChild(dot);
-            }
-          }
-        }
-
-        sq.addEventListener('click', () => onSquareClick(i));
-        boardEl.appendChild(sq);
+        sq.addEventListener('click', () => onEditorSquareClick(i));
+        el.appendChild(sq);
       }
     }
-    updateLabels();
   }
 
-  function onSquareClick(i) {
-    if (gameOver || !state) return;
-    if (mode === 'bot' && state.turn !== myColor) return;
-    if (mode === 'multiplayer' && state.turn !== myColor) return;
-
-    const p = state.board[i];
-    if (p && colorOf(p) === state.turn) {
-      selectedSq = i;
-      legalMovesList = legalMoves(state).filter(m => m.from === i);
-      renderBoard();
-      return;
-    }
-    if (selectedSq !== null) {
-      const move = legalMovesList.find(m => m.to === i);
-      if (move) { tryMakeMove(move); return; }
-    }
-    selectedSq = null;
-    legalMovesList = [];
-    renderBoard();
+  function onEditorSquareClick(i) {
+    if (selectedPiece === '') editBoard[i] = null;
+    else editBoard[i] = selectedPiece;
+    renderEditorBoard();
   }
 
-  function tryMakeMove(move) {
-    const piece = state.board[move.from];
-    const isPromo = piece && piece.toLowerCase() === 'p' &&
-      ((isWhite(piece) && rankOf(move.to) === 7) ||
-       (!isWhite(piece) && rankOf(move.to) === 0));
-    if (isPromo && !move.promo) {
-      showPromotion(colorOf(piece), (promo) => {
-        performMove({ ...move, promo }, true);
-      });
-      return;
-    }
-    performMove(move, true);
+  function syncEditorControls() {
+    const set = (id, v) => { const e = $(id); if (e) e.value = v; };
+    const chk = (id, v) => { const e = $(id); if (e) e.checked = !!v; };
+    set('anTurn', editTurn);
+    chk('anCastleWK', editCastling.wK);
+    chk('anCastleWQ', editCastling.wQ);
+    chk('anCastleBK', editCastling.bK);
+    chk('anCastleBQ', editCastling.bQ);
+    set('anEp', editEp !== null ? FILES[fileOf(editEp)] + RANKS[rankOf(editEp)] : '-');
+    set('anHalfmove', editHalfmove);
+    set('anFullmove', editFullmove);
   }
 
-  function performMove(move, isLocal) {
-    const san = moveToSAN(state, move);
-    const beforeState = cloneState(state);
-    makeMove(state, move);
-    selectedSq = null;
-    legalMovesList = [];
-    lastMove = move;
-    moveHistory.push({ san, move, state: beforeState });
-    window.__chessMoveHistory = moveHistory;
-    renderBoard();
-    updateLabels();
-
-    if (isLocal && mode === 'multiplayer') publishMove(move);
-    if (checkGameEnd()) return;
-    if (mode === 'bot' && state.turn !== myColor && !gameOver) {
-      setTimeout(botMove, 300);
-    }
+  function readEditorControls() {
+    editTurn = $('anTurn').value;
+    editCastling = {
+      wK: $('anCastleWK').checked, wQ: $('anCastleWQ').checked,
+      bK: $('anCastleBK').checked, bQ: $('anCastleBQ').checked
+    };
+    const ep = $('anEp').value.trim();
+    editEp = (ep !== '-' && ep.length === 2 && FILES.includes(ep[0]) && RANKS.includes(ep[1]))
+      ? idx(FILES.indexOf(ep[0]), RANKS.indexOf(ep[1])) : null;
+    editHalfmove = Math.max(0, parseInt($('anHalfmove').value, 10) || 0);
+    editFullmove = Math.max(1, parseInt($('anFullmove').value, 10) || 1);
   }
 
-  function showPromotion(color, cb) {
-    const promo = $('promo');
-    promo.innerHTML = '';
-    for (const p of ['Q','R','B','N']) {
-      const code = color === 'w' ? p : p.toLowerCase();
-      const btn = document.createElement('div');
-      btn.className = 'pb';
-      renderPieceContent(btn, code);
-      btn.addEventListener('click', () => {
-        promo.hidden = true;
-        cb(p.toLowerCase());
-      });
-      promo.appendChild(btn);
-    }
-    promo.hidden = false;
-  }
-
-  function botMove() {
-    if (gameOver || state.turn === myColor) return;
-    const lvl = botLevel;
-    let move;
-    if (lvl.randomOnly) move = findBestMove(state, 1, 1);
-    else move = findBestMove(state, lvl.depth, lvl.randomness);
-    if (!move) return;
-    performMove(move, false);
-    updateLabels();
-  }
-
-  function checkGameEnd() {
-    const moves = legalMoves(state);
-    if (moves.length === 0) {
-      if (inCheck(state, state.turn)) {
-        const winner = other(state.turn);
-        endGame(winner === myColor ? 'win' : 'loss', 'Мат');
-        return true;
-      } else {
-        endGame('draw', 'Пат');
-        return true;
-      }
-    }
-    if (state.halfmove >= 100) { endGame('draw', 'Правило 50 ходов'); return true; }
-    if (insufficientMaterial()) { endGame('draw', 'Недостаточно материала'); return true; }
-    return false;
-  }
-
-  function insufficientMaterial() {
-    const pieces = state.board.filter(Boolean);
-    if (pieces.length <= 2) return true;
-    if (pieces.length === 3) {
-      const hasMinor = pieces.some(p => p.toLowerCase() === 'b' || p.toLowerCase() === 'n');
-      if (hasMinor) return true;
-    }
-    return false;
-  }
-
-  function endGame(result, reason) {
-    gameOver = true;
-    let title, sub, icon = '🏆';
-    if (result === 'win') {
-      title = 'ПОБЕДА!'; sub = reason || 'Вы обыграли соперника';
-      spawnConfetti();
-    } else if (result === 'loss') {
-      title = 'ПОРАЖЕНИЕ'; sub = reason || 'Соперник оказался сильнее'; icon = '😔';
-    } else {
-      title = 'НИЧЬЯ'; sub = reason || 'Боевая ничья'; icon = '🤝';
-    }
-    $('winTitle').textContent = title;
-    $('winSub').textContent = sub;
-    if (reason === 'Мат' && result === 'win') {
-      $('winIcon').innerHTML =
-        `<img src="GR/checkmate_32.png" alt="🏆" data-fallback="🏆" style="width:64px;height:64px;object-fit:contain">`;
-    } else {
-      $('winIcon').textContent = icon;
-    }
-    $('winOverlay').hidden = false;
-  }
-
-  function spawnConfetti() {
-    const c = $('confetti');
-    c.innerHTML = '';
-    const colors = ['#ffd23f','#ff8a3d','#ff5b8c','#5b8cff','#67e08b','#b8941a'];
-    for (let i = 0; i < 80; i++) {
-      const p = document.createElement('div');
-      p.className = 'cfp';
-      p.style.left = Math.random() * 100 + '%';
-      p.style.background = colors[Math.floor(Math.random() * colors.length)];
-      p.style.animationDuration = (2 + Math.random() * 3) + 's';
-      p.style.animationDelay = Math.random() * 0.5 + 's';
-      p.style.transform = `rotate(${Math.random()*360}deg)`;
-      c.appendChild(p);
-    }
-    setTimeout(() => c.innerHTML = '', 6000);
-  }
-
-  function updateLabels() {
-    if (!state) return;
-    const turnTxt = state.turn === myColor ? 'Ваш ход' : 'Ход соперника';
-    $('turnLabel').textContent = gameOver ? '— Партия окончена —' : turnTxt;
-    $('turnLabel').style.color = state.turn === myColor ? '#67e08b' : '#e8c95c';
-
-    const cLbl = mode === 'bot' ? 'Ваш цвет: ' + (myColor==='w' ? 'белые' : 'чёрные')
-               : mode === 'multiplayer' ? 'Вы играете: ' + (myColor==='w' ? 'белые' : 'чёрные')
-               : 'Локальная игра';
-    $('colorLabel').textContent = cLbl;
-
-    $('myPlayerCard').classList.toggle('active', state.turn === myColor);
-    $('oppPlayerCard').classList.toggle('active', state.turn !== myColor);
-    $('myPlayerName').textContent = myInfo.name || 'Вы';
-    $('oppPlayerName').textContent = oppInfo.name || 'Соперник';
-    $('myPlayerColor').textContent = myColor === 'w' ? 'белые' : 'чёрные';
-    $('oppPlayerColor').textContent = myColor === 'w' ? 'чёрные' : 'белые';
-
-    const myAv = $('myPlayerAvatar');
-    const mySrc = myInfo.avatar || DEFAULT_AVATAR;
-    if (myAv && myAv.src !== mySrc) myAv.src = mySrc;
-    const oppAv = $('oppPlayerAvatar');
-    const oppSrc = oppInfo.avatar || DEFAULT_AVATAR;
-    if (oppAv && oppAv.src !== oppSrc) oppAv.src = oppSrc;
-
-    if (roomCode) {
-      $('roomCodeBig').textContent = roomCode;
-      $('roomLabel').textContent = roomCode;
-      $('roomBadge').style.display = '';
-    } else {
-      $('roomBadge').style.display = 'none';
-    }
-
-    if (inCheck(state, state.turn) && !gameOver) {
-      $('statusLabel').textContent = 'ШАХ!';
-      $('statusLabel').style.color = '#ff5b5b';
-    } else {
-      $('statusLabel').textContent = '';
-    }
-  }
-
-  function showLobbyMain() {
-    $('lobbyMain').hidden = false;
-    $('lobbyPlay').hidden = true;
-    $('lobby').style.display = '';
-    $('game').style.display = 'none';
-    $('game').hidden = true;
-  }
-  function showLobbyPlay() {
-    $('lobbyMain').hidden = true;
-    $('lobbyPlay').hidden = false;
-  }
-  function showGame() {
-    $('lobby').style.display = 'none';
-    $('game').hidden = false;
-    $('game').style.display = 'flex';
-  }
-
-  const BOTS = {
-    fish:       { name:'Рыбка',        depth:1, randomness:0.7,  avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Fish' },
-    kitten:     { name:'Котёнок',      depth:2, randomness:0.4,  avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Kitten' },
-    dog:        { name:'Собачка',      depth:2, randomness:0.2,  avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Dog' },
-    fox:        { name:'Лисёнок',      depth:2, randomness:0.1,  avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Fox' },
-    owl:        { name:'Сова',         depth:3, randomness:0.05, avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Owl' },
-    grandmaster:{ name:'Гроссмейстер', depth:3, randomness:0.02, avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Grandmaster' },
-    robot:      { name:'Робот',        depth:4, randomness:0,    avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Robot' },
-    alien:      { name:'Пришелец',     depth:4, randomness:0,    avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=Alien' },
-    king:       { name:'Король',       depth:4, randomness:0,    avatar:'https://api.dicebear.com/7.x/bottts/svg?seed=King' },
-    scaredycat: { name:'Scaredy Cat',  depth:2, randomness:0.4,  avatar:'Bots/scaredycat.png' },
-    angrycat:   { name:'Angry Cat',    depth:2, randomness:0.2,  avatar:'Bots/angrycat.png' },
-    grumpers:   { name:'Mr. Grumpers', depth:3, randomness:0.1,  avatar:'Bots/grumpers.png' },
-    catspurrov: { name:'Catspurrov',   depth:3, randomness:0.05, avatar:'Bots/catspurrov.png' },
-    mittens:    { name:'Mittens',      depth:1, randomness:1, randomOnly:true, avatar:'Bots/mittens.png' }
-  };
-
-  function startBotGame(botId) {
-    const b = BOTS[botId];
-    if (!b) return;
-    mode = 'bot';
-    botLevel = b;
-    myColor = 'w';
-    boardFlipped = false;
-    state = newState();
-    selectedSq = null; legalMovesList = []; lastMove = null;
-    gameOver = false; moveHistory = []; roomCode = null;
-    window.__chessMoveHistory = moveHistory;
-    oppInfo = { name: b.name, avatar: b.avatar || '' };
-    showGame();
-    renderBoard();
-    $('connStatus').textContent = 'Бот';
-    $('connStatus').className = 'pill ok';
-    $('chatLog').innerHTML = '';
-    chatMessages = [];
-    addChatMsg('Система', 'Партия с ' + b.name + ' началась. Удачи!', false);
-  }
-
-  const BROKER = 'wss://broker.emqx.io:8084/mqtt';
-
-  function connectMQTT() {
+  function ensureEngine() {
+    if (engine && engineReady) return Promise.resolve(engine);
     return new Promise((resolve, reject) => {
-      if (mqttClient) { resolve(mqttClient); return; }
-      if (typeof mqtt === 'undefined') { reject(new Error('MQTT не загружен')); return; }
       try {
-        mqttClient = mqtt.connect(BROKER, {
-          clientId: 'chess_' + myId,
-          connectTimeout: 5000,
-          reconnectPeriod: 0
-        });
-        mqttClient.on('connect', () => resolve(mqttClient));
-        mqttClient.on('error', err => { mqttClient = null; reject(err); });
-        setTimeout(() => {
-          if (mqttClient && !mqttClient.connected) {
-            try { mqttClient.end(); } catch {}
-            mqttClient = null;
-            reject(new Error('Таймаут подключения'));
+        if (engine) { try { engine.terminate(); } catch {} engine = null; }
+        engine = new Worker(STOCKFISH_URL);
+        engineReady = false;
+        engineLines = [];
+        engine.onmessage = e => {
+          const line = typeof e.data === 'string' ? e.data : (e.data && e.data.line) || '';
+          handleEngineLine(line);
+        };
+        engine.onerror = err => reject(new Error('Не удалось загрузить Stockfish: ' + (err.message || err)));
+        engine.postMessage('uci');
+        const start = Date.now();
+        const check = setInterval(() => {
+          if (engineReady) { clearInterval(check); resolve(engine); }
+          else if (Date.now() - start > 10000) {
+            clearInterval(check);
+            reject(new Error('Stockfish не ответил за 10 секунд'));
           }
-        }, 7000);
+        }, 50);
       } catch (e) { reject(e); }
     });
   }
 
-  function publishMove(move) {
-    if (!mqttClient || !roomCode) return;
-    mqttClient.publish(`chess/${roomCode}/move`, JSON.stringify({
-      from: move.from, to: move.to, promo: move.promo || null,
-      castle: move.castle || null, ep: move.ep || null, fromId: myId
-    }));
-  }
-
-  function publishMeta() {
-    if (!mqttClient || !roomCode) return;
-    mqttClient.publish(`chess/${roomCode}/meta`, JSON.stringify({
-      id: myId, name: myInfo.name, avatar: myInfo.avatar, color: myColor
-    }));
-  }
-
-  function publishChat(text) {
-    if (!mqttClient || !roomCode) return;
-    mqttClient.publish(`chess/${roomCode}/chat`, JSON.stringify({
-      id: myId, name: myInfo.name, text
-    }));
-  }
-
-  function subscribeRoom(code) {
-    if (!mqttClient) return;
-    if (mqttMsgHandler) mqttClient.removeListener('message', mqttMsgHandler);
-    mqttMsgHandler = (topic, payload) => {
-      try {
-        const data = JSON.parse(payload.toString());
-        if (topic === `chess/${code}/move`) onRemoteMove(data);
-        else if (topic === `chess/${code}/meta`) onRemoteMeta(data);
-        else if (topic === `chess/${code}/chat`) onRemoteChat(data);
-        else if (topic === `chess/${code}/draw`) onRemoteDraw(data);
-        else if (topic === `chess/${code}/leave`) onRemoteLeave(data);
-        else if (topic === `chess/${code}/sync`) onRemoteSync(data);
-        else if (topic === `chess/${code}/state`) onRemoteState(data);
-      } catch {}
-    };
-    mqttClient.on('message', mqttMsgHandler);
-    mqttClient.subscribe([
-      `chess/${code}/move`, `chess/${code}/meta`, `chess/${code}/chat`,
-      `chess/${code}/draw`, `chess/${code}/leave`, `chess/${code}/sync`,
-      `chess/${code}/state`
-    ]);
-  }
-
-  function onRemoteMove(data) {
-    if (data.fromId === myId || !state) return;
-    if (gameOver || mode !== 'multiplayer') return;
-    const legal = legalMoves(state);
-    const move = legal.find(m => m.from === data.from && m.to === data.to &&
-      (m.promo || null) === data.promo && (m.castle || null) === data.castle);
-    if (move) performMove(move, false);
-  }
-  function onRemoteMeta(data) {
-    if (data.id === myId) return;
-    oppInfo = { name: data.name || 'Соперник', avatar: data.avatar || '' };
-    updateLabels();
-    renderBoard();
-    $('connStatus').textContent = 'Подключено';
-    $('connStatus').className = 'pill ok';
-    addChatMsg('Система', 'Соперник подключился: ' + oppInfo.name, false);
-  }
-  function onRemoteChat(data) {
-    if (data.id === myId) return;
-    addChatMsg(data.name || 'Соперник', data.text, false);
-  }
-  function onRemoteDraw(data) {
-    if (data.id === myId) return;
-    if (data.accept) endGame('draw', 'Ничья по договорённости');
-    else $('drawModal').hidden = false;
-  }
-  function onRemoteLeave(data) {
-    if (data.id === myId) return;
-    addChatMsg('Система', 'Соперник покинул игру', false);
-    endGame('win', 'Соперник вышел');
-  }
-  function onRemoteSync(data) {
-    if (data.id === myId || !mqttClient || !state) return;
-    mqttClient.publish(`chess/${roomCode}/state`, JSON.stringify({
-      board: state.board, turn: state.turn, castling: state.castling,
-      ep: state.ep, halfmove: state.halfmove, id: myId
-    }));
-  }
-  function onRemoteState(data) {
-    if (data.id === myId || !state) return;
-    if (!Array.isArray(data.board) || data.board.length !== 64) return;
-    state.board = data.board.slice();
-    state.turn = data.turn === 'b' ? 'b' : 'w';
-    state.castling = data.castling || state.castling;
-    state.ep = data.ep;
-    state.halfmove = data.halfmove || 0;
-    selectedSq = null;
-    legalMovesList = [];
-    renderBoard();
-  }
-
-  function genCode() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
-  }
-
-  async function createRoom() {
-    $('lobbyStatus').textContent = 'Подключение...';
-    try {
-      await connectMQTT();
-      roomCode = genCode();
-      myColor = 'w';
-      subscribeRoom(roomCode);
-      publishMeta();
-      $('lobbyStatus').textContent = 'Комната создана: ' + roomCode + '. Ждём соперника...';
-      startMultiplayerGame();
-    } catch (e) {
-      $('lobbyStatus').textContent = 'Ошибка: ' + e.message;
-    }
-  }
-
-  async function joinRoom() {
-    const code = $('codeInput').value.trim();
-    if (!/^\d{3,8}$/.test(code)) {
-      $('lobbyStatus').textContent = 'Введите корректный код';
-      return;
-    }
-    $('lobbyStatus').textContent = 'Подключение...';
-    try {
-      await connectMQTT();
-      roomCode = code;
-      myColor = 'b';
-      subscribeRoom(code);
-      publishMeta();
-      $('lobbyStatus').textContent = 'Подключились к комнате ' + code;
-      startMultiplayerGame();
-    } catch (e) {
-      $('lobbyStatus').textContent = 'Ошибка: ' + e.message;
-    }
-  }
-
-  async function quickPlay() {
-    $('mmModal').hidden = false;
-    $('mmStatus').textContent = 'Поиск соперника...';
-    try {
-      await connectMQTT();
-      const code = genCode();
-      roomCode = code;
-      myColor = 'w';
-      subscribeRoom(code);
-      publishMeta();
-      mqttClient.publish('chess/matchmaking', JSON.stringify({
-        id: myId, code, name: myInfo.name, avatar: myInfo.avatar
-      }));
-      mmTimer = setTimeout(() => {
-        if (!oppInfo.name || oppInfo.name === 'Соперник') {
-          $('mmStatus').textContent = 'Соперник не найден. Попробуйте создать комнату.';
-          setTimeout(() => { $('mmModal').hidden = true; }, 2000);
-        }
-      }, 10000);
-      mqttClient.subscribe('chess/matchmaking');
-      mmHandler = (topic, payload) => {
-        if (topic !== 'chess/matchmaking') return;
-        try {
-          const d = JSON.parse(payload.toString());
-          if (d.id !== myId && d.code) {
-            clearTimeout(mmTimer);
-            mqttClient.unsubscribe('chess/matchmaking');
-            mqttClient.removeListener('message', mmHandler);
-            mmHandler = null;
-            roomCode = d.code;
-            myColor = 'b';
-            subscribeRoom(roomCode);
-            publishMeta();
-            $('mmModal').hidden = true;
-            startMultiplayerGame();
-          }
-        } catch {}
-      };
-      mqttClient.on('message', mmHandler);
-    } catch (e) {
-      $('mmStatus').textContent = 'Ошибка: ' + e.message;
-    }
-  }
-
-  function startMultiplayerGame() {
-    mode = 'multiplayer';
-    boardFlipped = (myColor === 'b');
-    state = newState();
-    selectedSq = null; legalMovesList = []; lastMove = null;
-    gameOver = false; moveHistory = [];
-    window.__chessMoveHistory = moveHistory;
-    showGame();
-    renderBoard();
-    $('connStatus').textContent = 'Ожидание...';
-    $('connStatus').className = 'pill wait';
-    $('chatLog').innerHTML = '';
-    chatMessages = [];
-    addChatMsg('Система', 'Комната: ' + roomCode, false);
-  }
-
-  function addChatMsg(author, text, mine) {
-    const log = $('chatLog');
-    const el = document.createElement('div');
-    el.className = 'msg' + (mine ? ' mine' : '');
-    el.textContent = `${author}: ${text}`;
-    log.appendChild(el);
-    log.scrollTop = log.scrollHeight;
-    chatMessages.push({ author, text, mine });
-  }
-
-  function resign() {
-    if (gameOver || !state) return;
-    endGame('loss', 'Вы сдались');
-  }
-
-  function offerDraw() {
-    if (gameOver || !state) return;
-    if (mode === 'bot') {
-      const ev = evaluate(state);
-      const accept = Math.abs(ev) < 50 || (myColor === 'w' ? ev < 0 : ev > 0);
-      if (accept) endGame('draw', 'Ничья по договорённости');
-      else addChatMsg('Система', 'Бот отклонил ничью', false);
-      return;
-    }
-    if (mode === 'multiplayer') {
-      drawOfferPending = true;
-      if (mqttClient && roomCode)
-        mqttClient.publish(`chess/${roomCode}/draw`, JSON.stringify({ id: myId }));
-      addChatMsg('Система', 'Предложение ничьей отправлено', false);
-    }
-  }
-
-  function leaveGame() {
-    if (mqttClient && roomCode) {
-      try {
-        mqttClient.publish(`chess/${roomCode}/leave`, JSON.stringify({ id: myId }), {}, () => {
-          try { mqttClient.end(); } catch {}
-        });
-      } catch {}
-    }
-    if (mqttClient && mqttMsgHandler) {
-      try { mqttClient.removeListener('message', mqttMsgHandler); } catch {}
-      mqttMsgHandler = null;
-    }
-    if (mmHandler && mqttClient) {
-      try { mqttClient.removeListener('message', mmHandler); } catch {}
-      mmHandler = null;
-    }
-    if (mmTimer) { clearTimeout(mmTimer); mmTimer = null; }
-    mqttClient = null;
-    roomCode = null;
-    state = null;
-    mode = null;
-    moveHistory = [];
-    window.__chessMoveHistory = moveHistory;
-    $('winOverlay').hidden = true;
-    showLobbyMain();
-  }
-
-  const REVIEW_ICONS = {
-    book:       { file: 'GR/book_32x.png',       emoji: '📖' },
-    brilliant:  { file: 'GR/brilliant_32x.png',  emoji: '!!' },
-    best:       { file: 'GR/best_32x.png',       emoji: '👍' },
-    good:       { file: 'GR/good_32.png',        emoji: '✓' },
-    inaccuracy: { file: 'GR/inaccuracy_32x.png', emoji: '?!' },
-    mistake:    { file: 'GR/mistake_32x.png',    emoji: '?' },
-    blunder:    { file: 'GR/blunder_32x.png',    emoji: '??' },
-    checkmate:  { file: 'GR/checkmate_32x.png',  emoji: '#' }
-  };
-
-  function reviewIconHtml(cls) {
-    const d = REVIEW_ICONS[cls];
-    if (!d) return '';
-    if (!d.file) return d.emoji;
-    return `<img src="${d.file}" alt="${d.emoji}" data-fallback="${d.emoji}">`;
-  }
-
-  function openReview() {
-    if (!moveHistory.length) {
-      $('reviewSummary').innerHTML = '<b>Нет ходов для разбора</b>';
-      $('reviewList').innerHTML = '';
-      $('reviewModal').hidden = false;
-      return;
-    }
-    const summary = { book:0, brilliant:0, best:0, good:0, inaccuracy:0, mistake:0, blunder:0 };
-    const rows = [];
-    for (let i = 0; i < moveHistory.length; i++) {
-      const h = moveHistory[i];
-      const cls = classifyMove(h);
-      summary[cls]++;
-      rows.push({ num: Math.floor(i/2)+1, isWhite: i % 2 === 0, san: h.san, cls });
-    }
-    $('reviewSummary').innerHTML = `
-      <span><b>Ходов:</b> ${moveHistory.length}</span>
-      <span><b>Ошибок:</b> ${summary.mistake + summary.blunder}</span>
-      <span><b>Блестящих:</b> ${summary.brilliant}</span>
-      <span><b>Неточностей:</b> ${summary.inaccuracy}</span>`;
-    const listEl = $('reviewList');
-    listEl.innerHTML = '';
-    for (let i = 0; i < rows.length; i += 2) {
-      const w = rows[i], b = rows[i + 1];
-      const row = document.createElement('div');
-      row.className = 'rvRow';
-      const num = document.createElement('div');
-      num.className = 'rvNum';
-      num.textContent = w.num + '.';
-      row.appendChild(num);
-      const wEl = document.createElement('div');
-      wEl.className = 'rvMove ' + w.cls;
-      wEl.innerHTML = `<span class="rvIcon">${reviewIconHtml(w.cls)}</span><span class="rvSan">${w.san}</span>`;
-      row.appendChild(wEl);
-      const bEl = document.createElement('div');
-      if (b) {
-        bEl.className = 'rvMove ' + b.cls;
-        bEl.innerHTML = `<span class="rvIcon">${reviewIconHtml(b.cls)}</span><span class="rvSan">${b.san}</span>`;
-      }
-      row.appendChild(bEl);
-      listEl.appendChild(row);
-    }
-    $('reviewModal').hidden = false;
-  }
-
-  function classifyMove(h) {
-    const before = evaluate(h.state);
-    const after = cloneState(h.state);
-    makeMove(after, h.move);
-    const afterEval = evaluate(after);
-    const delta = afterEval - before;
-    const isWhiteTurn = h.state.turn === 'w';
-    const loss = isWhiteTurn ? -delta : delta;
-    if (loss >= 300) return 'blunder';
-    if (loss >= 150) return 'mistake';
-    if (loss >= 50)  return 'inaccuracy';
-    if (loss <= -200) return 'brilliant';
-    if (loss <= 0)   return 'best';
-    return 'good';
-  }
-
-  function replaceBrokenImage(img) {
-    if (!img || img.dataset.fallbackApplied === '1') return;
-    if (img.classList.contains('piece-img')) return;
-    img.dataset.fallbackApplied = '1';
-
-    if (img.id === 'myPlayerAvatar' || img.id === 'oppPlayerAvatar' ||
-        img.id === 'myAvatarPreview') {
-      img.onerror = null;
-      img.src = DEFAULT_AVATAR;
-      return;
-    }
-    const fb = img.dataset.fallback || img.getAttribute('alt') || '♟';
-    if (fb && fb.length <= 4) {
-      const span = document.createElement('span');
-      span.textContent = fb;
-      const inBot   = !!img.closest('.botOpt');
-      const inRv    = !!img.closest('.rvIcon');
-      const inPromo = !!img.closest('.pb');
-      const inWin   = !!img.closest('#winIcon');
-      const inBtn   = !!img.closest('.btnRow');
-      const size = inBot ? '32px' : inRv ? '14px' : inPromo ? '28px' : inWin ? '64px' : inBtn ? '16px' : '24px';
-      span.style.cssText =
-        'display:flex;align-items:center;justify-content:center;' +
-        'width:100%;height:100%;font-size:' + size + ';line-height:1;color:#e9eaf2';
-      img.replaceWith(span);
-    } else {
-      img.style.display = 'none';
-    }
-  }
-
-  function setBotImageFallbacks() {
-    const mapByAlt = {
-      'Рыбка':'🐟','Котёнок':'🐱','Собачка':'🐶','Лисёнок':'🦊','Сова':'🦉',
-      'Гроссмейстер':'🎩','Робот':'🤖','Пришелец':'👽','Король':'👑',
-      'Scaredy Cat':'😿','Angry Cat':'😾','Mr. Grumpers':'😼',
-      'Catspurrov':'🐈','Mittens':'😼'
-    };
-    document.querySelectorAll('.botOpt img').forEach(img => {
-      const alt = img.alt || '';
-      if (!img.dataset.fallback) img.dataset.fallback = mapByAlt[alt] || '🤖';
-    });
-  }
-
-  function installImageFallback() {
-    if (window.__chessImgFallbackInstalled) return;
-    window.__chessImgFallbackInstalled = true;
-    document.addEventListener('error', e => {
-      if (e.target && e.target.tagName === 'IMG') replaceBrokenImage(e.target);
-    }, true);
-    document.querySelectorAll('img').forEach(img => {
-      if (img.complete && img.naturalWidth === 0) replaceBrokenImage(img);
-    });
-  }
-
-  function buildCustomPanel() {
-    const panel = $('customPanel');
-    const customThemes = loadCustomThemes();
-    const themes = allThemes();
-    const selectedThemeId = getSelectedThemeId();
-    const pieceSets = allPieceSets();
-    const activeSetId = getActiveSetId();
-    const customSets = loadPieceSets();
-
-    let html = '';
-    html += '<h4>🎨 Темы доски</h4><div class="themesGrid">';
-    for (const t of themes) {
-      const isCustom = customThemes.some(ct => ct.id === t.id);
-      const active = t.id === selectedThemeId ? ' active' : '';
-      html += `<div class="themeCard${active}" data-theme-id="${t.id}">
-        <div class="themePreview">
-          <div style="background:${t.light}"></div>
-          <div style="background:${t.dark}"></div>
-          <div style="background:${t.dark}"></div>
-          <div style="background:${t.light}"></div>
-        </div>
-        <div class="themeName" title="${t.name}">${t.name}</div>
-        ${isCustom ? `<button class="themeDel" data-del-theme="${t.id}" title="Удалить">✕</button>` : ''}
-      </div>`;
-    }
-    html += '</div>';
-    html += `<div class="addThemeForm">
-      <input type="text" id="newThemeName" placeholder="Название темы (до 20 симв.)" maxlength="20" autocomplete="off">
-      <div class="colorRow">
-        <label>Светлые: <input type="color" id="newThemeLight" value="#eef0d5"></label>
-        <label>Тёмные: <input type="color" id="newThemeDark" value="#7b9d63"></label>
-      </div>
-      <div class="rowBtns"><button class="accent" id="addThemeBtn" type="button">➕ Добавить тему</button></div>
-    </div>`;
-
-    html += '<h4>🎨 Наборы фигур</h4><div class="themesGrid">';
-    for (const set of pieceSets) {
-      const isCustom = customSets.some(cs => cs.id === set.id);
-      const active = set.id === activeSetId ? ' active' : '';
-      const previewHtml = ['K','Q','k','q'].map(code => {
-        const v = pieceValueInSet(set, code);
-        if (typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http')))
-          return `<div><img src="${v}" alt=""></div>`;
-        return `<div><span class="ps-sym">${v}</span></div>`;
-      }).join('');
-      html += `<div class="pieceSetCard${active}" data-set-id="${set.id}">
-        <div class="pieceSetPreview">${previewHtml}</div>
-        <div class="pieceSetName" title="${set.name}">${set.name}</div>
-        ${isCustom ? `<button class="pieceSetDel" data-del-set="${set.id}" title="Удалить">✕</button>` : ''}
-      </div>`;
-    }
-    html += '</div>';
-    html += `<div class="addThemeForm">
-      <input type="text" id="newSetName" placeholder="Название набора (до 20 симв.)" maxlength="20" autocomplete="off">
-      <div class="rowBtns"><button class="accent" id="addSetBtn" type="button">➕ Создать набор</button></div>
-    </div>`;
-
-    const activeSet = getActiveSet();
-    if (activeSet.builtin) {
-      html += `<div class="custom-piece-row" style="justify-content:space-between">
-        <div class="label">Набор «${activeSet.name}» — встроенный. Создайте копию для редактирования.</div>
-        <button class="file-upload-btn" id="cloneSetBtn" type="button">📋 Копировать</button>
-      </div>`;
-    } else {
-      html += `<h4>🎨 Редактировать набор «${activeSet.name}»</h4>`;
-      const codes = ['K','Q','R','B','N','P','k','q','r','b','n','p'];
-      for (const code of codes) {
-        const name = { K:'Король', Q:'Ферзь', R:'Ладья', B:'Слон', N:'Конь', P:'Пешка' }[code.toUpperCase()];
-        const prefix = isWhite(code) ? 'Белый' : 'Чёрный';
-        const v = pieceValueInSet(activeSet, code);
-        const isImg = typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http'));
-        const preview = isImg ? `<img src="${v}">` : v;
-        html += `<div class="custom-piece-row" data-code="${code}">
-          <div class="label">${prefix} ${name}</div>
-          <div class="preview">${preview}</div>
-          <label class="file-upload-btn">📷 Загрузить
-            <input type="file" accept="image/*" data-upload="${code}">
-          </label>
-          <button class="reset-piece-btn" data-reset="${code}">✕</button>
-        </div>`;
+  function handleEngineLine(line) {
+    if (!line) return;
+    engineLines.push(line);
+    if (line.startsWith('uciok')) engineReady = true;
+    if (line.startsWith('info') && line.includes('score')) {
+      updateEvalFromInfo(line);
+      const out = $('anEngineOut');
+      if (out) {
+        const tail = engineLines.filter(l => l.startsWith('info') && l.includes('score')).slice(-3);
+        out.textContent = tail.join('\n');
       }
     }
-    html += `<div class="rowBtns" style="margin-top:10px">
-      <button class="reset" id="customResetAll" type="button">Сбросить всё</button>
-    </div>`;
-
-    panel.innerHTML = html;
-
-    panel.querySelectorAll('.themeCard').forEach(card => {
-      card.addEventListener('click', e => {
-        if (e.target.closest('.themeDel')) return;
-        applyTheme(card.dataset.themeId);
-        buildCustomPanel();
-        if (state) renderBoard();
-      });
-    });
-    panel.querySelectorAll('.themeDel').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        const id = btn.dataset.delTheme;
-        saveCustomThemes(loadCustomThemes().filter(t => t.id !== id));
-        if (getSelectedThemeId() === id) applyTheme('green');
-        buildCustomPanel();
-        if (state) renderBoard();
-      });
-    });
-    $('addThemeBtn').addEventListener('click', () => {
-      const name = ($('newThemeName').value || '').trim() || 'Моя тема';
-      const light = $('newThemeLight').value;
-      const dark = $('newThemeDark').value;
-      const id = 'theme_' + Date.now();
-      const arr = loadCustomThemes();
-      arr.push({ id, name, light, dark });
-      saveCustomThemes(arr);
-      applyTheme(id);
-      buildCustomPanel();
-      if (state) renderBoard();
-    });
-    panel.querySelectorAll('.pieceSetCard').forEach(card => {
-      card.addEventListener('click', e => {
-        if (e.target.closest('.pieceSetDel')) return;
-        setActiveSet(card.dataset.setId);
-        buildCustomPanel();
-        if (state) renderBoard();
-      });
-    });
-    panel.querySelectorAll('.pieceSetDel').forEach(btn => {
-      btn.addEventListener('click', e => {
-        e.stopPropagation();
-        const id = btn.dataset.delSet;
-        savePieceSets(loadPieceSets().filter(s => s.id !== id));
-        if (getActiveSetId() === id) setActiveSet('classic');
-        buildCustomPanel();
-        if (state) renderBoard();
-      });
-    });
-    $('addSetBtn').addEventListener('click', () => {
-      const name = ($('newSetName').value || '').trim() || 'Мой набор';
-      const id = 'set_' + Date.now();
-      const sets = loadPieceSets();
-      sets.push({ id, name, pieces: {} });
-      savePieceSets(sets);
-      setActiveSet(id);
-      buildCustomPanel();
-      if (state) renderBoard();
-    });
-    const cloneBtn = $('cloneSetBtn');
-    if (cloneBtn) {
-      cloneBtn.addEventListener('click', () => {
-        const cur = getActiveSet();
-        const id = 'set_' + Date.now();
-        const pieces = {};
-        for (const code of ['K','Q','R','B','N','P','k','q','r','b','n','p'])
-          pieces[code] = pieceValueInSet(cur, code);
-        const sets = loadPieceSets();
-        sets.push({ id, name: cur.name + ' (копия)', pieces });
-        savePieceSets(sets);
-        setActiveSet(id);
-        buildCustomPanel();
-        if (state) renderBoard();
-      });
+    if (line.startsWith('bestmove')) {
+      engineThinking = false;
+      bestMoveUci = line.split(/\s+/)[1] || null;
+      const out = $('anEngineOut');
+      if (out) {
+        const bestSan = bestMoveUci ? uciToSan(bestMoveUci) : '—';
+        out.textContent += '\n\n✅ Лучший ход: ' + (bestSan || bestMoveUci || '—');
+      }
     }
-    panel.querySelectorAll('[data-upload]').forEach(inp => {
-      inp.addEventListener('change', e => {
-        const code = inp.dataset.upload;
-        const f = e.target.files[0]; if (!f) return;
-        const r = new FileReader();
-        r.onload = ev => {
-          const sets = loadPieceSets();
-          const activeId = getActiveSetId();
-          const target = sets.find(s => s.id === activeId);
-          if (target) {
-            target.pieces[code] = ev.target.result;
-            savePieceSets(sets);
-            buildCustomPanel();
-            if (state) renderBoard();
-          }
-        };
-        r.readAsDataURL(f);
+  }
+
+  function updateEvalFromInfo(line) {
+    const cp = line.match(/score cp (-?\d+)/);
+    const mate = line.match(/score mate (-?\d+)/);
+    let val = 0;
+    if (cp) val = parseInt(cp[1], 10) / 100;
+    else if (mate) val = parseInt(mate[1], 10) > 0 ? 99 : -99;
+    if (editTurn === 'b') val = -val;
+    const pct = Math.max(0, Math.min(100, 50 + val * 5));
+    const fill = $('anEvalFill');
+    const text = $('anEvalText');
+    if (fill) fill.style.width = pct + '%';
+    if (text) {
+      if (mate) text.textContent = 'Мат через ' + Math.abs(parseInt(mate[1], 10));
+      else text.textContent = (val > 0 ? '+' : '') + val.toFixed(2);
+    }
+  }
+
+  function uciToSan(uci) {
+    if (!uci || uci.length < 4) return null;
+    const from = idx(FILES.indexOf(uci[0]), RANKS.indexOf(uci[1]));
+    const to = idx(FILES.indexOf(uci[2]), RANKS.indexOf(uci[3]));
+    const promo = uci[4] ? uci[4].toLowerCase() : null;
+    if (from < 0 || to < 0) return null;
+    const p = editBoard[from];
+    if (!p) return null;
+    const piece = p.toUpperCase();
+    const target = editBoard[to];
+    const isCapture = !!target;
+    return piece + (isCapture ? 'x' : '') + FILES[fileOf(to)] + RANKS[rankOf(to)] +
+           (promo ? '=' + promo.toUpperCase() : '');
+  }
+
+  async function runEngine() {
+    readEditorControls();
+    const out = $('anEngineOut');
+    try {
+      out.textContent = 'Загрузка Stockfish...';
+      await ensureEngine();
+      engineLines = [];
+      bestMoveUci = null;
+      engineThinking = true;
+      const depth = Math.max(1, Math.min(30, parseInt($('anDepth').value, 10) || 12));
+      engine.postMessage('ucinewgame');
+      engine.postMessage('position fen ' + fullFen());
+      engine.postMessage('go depth ' + depth);
+      out.textContent = 'Анализ запущен (глубина ' + depth + ')...';
+    } catch (e) {
+      out.textContent = 'Ошибка движка: ' + e.message +
+        '\nПроверьте доступ к CDN или положите stockfish.js рядом с проектом и поменяйте STOCKFISH_URL.';
+    }
+  }
+
+  function stopEngine() {
+    if (engine && engineReady) engine.postMessage('stop');
+    engineThinking = false;
+  }
+
+  function applyBestMove() {
+    if (!bestMoveUci || bestMoveUci.length < 4) return;
+    const from = idx(FILES.indexOf(bestMoveUci[0]), RANKS.indexOf(bestMoveUci[1]));
+    const to = idx(FILES.indexOf(bestMoveUci[2]), RANKS.indexOf(bestMoveUci[3]));
+    const promo = bestMoveUci[4] ? bestMoveUci[4].toLowerCase() : null;
+    if (from < 0 || to < 0) return;
+    const p = editBoard[from];
+    if (!p) return;
+    editBoard[to] = promo ? (isWhite(p) ? promo.toUpperCase() : promo) : p;
+    editBoard[from] = null;
+    editTurn = other(editTurn);
+    editEp = null;
+    renderEditorBoard();
+    syncEditorControls();
+  }
+
+  function takePositionFromGame() {
+    if (typeof window.__chessGetState !== 'function') {
+      $('anEngineOut').textContent = 'Партия не активна.';
+      return;
+    }
+    const st = window.__chessGetState();
+    if (!st) { $('anEngineOut').textContent = 'Партия не активна.'; return; }
+    const cast = ((st.castling.wK?'K':'') + (st.castling.wQ?'Q':'') +
+                  (st.castling.bK?'k':'') + (st.castling.bQ?'q':'')) || '-';
+    const fen = [
+      boardToFen(st.board), st.turn, cast,
+      st.ep !== null ? (FILES[fileOf(st.ep)] + RANKS[rankOf(st.ep)]) : '-',
+      st.halfmove || 0, 1
+    ].join(' ');
+    try {
+      loadFen(fen);
+      $('anEngineOut').textContent = 'Позиция взята из партии: ' + fen;
+    } catch (e) {
+      $('anEngineOut').textContent = 'Ошибка: ' + e.message;
+    }
+  }
+
+  function applyToGame() {
+    readEditorControls();
+    if (typeof window.__chessApplyPosition === 'function') {
+      window.__chessApplyPosition(fullFen());
+      $('analysisModal').hidden = true;
+    } else {
+      $('anFenOut').textContent = 'FEN готов: ' + fullFen() +
+        '\n(хук __chessApplyPosition не найден — скопируйте FEN вручную)';
+    }
+  }
+
+  function bindTabs() {
+    document.querySelectorAll('.anTab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.anTab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        document.querySelectorAll('.anPane').forEach(p => p.hidden = true);
+        const pane = $('anPane' + tab.dataset.tab.charAt(0).toUpperCase() + tab.dataset.tab.slice(1));
+        if (pane) pane.hidden = false;
       });
-    });
-    panel.querySelectorAll('[data-reset]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const code = btn.dataset.reset;
-        const sets = loadPieceSets();
-        const activeId = getActiveSetId();
-        const target = sets.find(s => s.id === activeId);
-        if (target) {
-          delete target.pieces[code];
-          savePieceSets(sets);
-          buildCustomPanel();
-          if (state) renderBoard();
-        }
-      });
-    });
-    $('customResetAll').addEventListener('click', () => {
-      if (!confirm('Сбросить всё: кастомные темы и наборы фигур?')) return;
-      saveCustomThemes([]);
-      savePieceSets([]);
-      applyTheme('green');
-      setActiveSet('classic');
-      buildCustomPanel();
-      if (state) renderBoard();
     });
   }
 
-  function loadProfile() {
-    const nick = localStorage.getItem('chess_nick') || '';
-    const av = localStorage.getItem('chess_avatar') || '';
-    $('nicknameInput').value = nick;
-    $('myAvatarPreview').src = av || DEFAULT_AVATAR;
-    myInfo = { name: nick || 'Вы', avatar: av };
+  function renderPalette() {
+    document.querySelectorAll('#anPalette .anPiece').forEach(btn => {
+      const code = btn.dataset.piece;
+      if (code === '') return;
+      renderAnalysisPiece(btn, code);
+    });
+  }
+
+  function openAnalysis() {
+    $('analysisModal').hidden = false;
+    renderPalette();
+    renderEditorBoard();
+    syncEditorControls();
   }
 
   function bindEvents() {
-    $('nicknameInput').addEventListener('input', e => {
-      myInfo.name = e.target.value || 'Вы';
-      localStorage.setItem('chess_nick', e.target.value);
-      if (state) updateLabels();
-    });
-    $('avatarInput').addEventListener('change', e => {
-      const f = e.target.files[0]; if (!f) return;
-      const r = new FileReader();
-      r.onload = ev => {
-        $('myAvatarPreview').src = ev.target.result;
-        myInfo.avatar = ev.target.result;
-        localStorage.setItem('chess_avatar', ev.target.result);
-        if (state) updateLabels();
-      };
-      r.readAsDataURL(f);
-    });
-    $('avatarResetBtn').addEventListener('click', () => {
-      $('myAvatarPreview').src = DEFAULT_AVATAR;
-      $('avatarInput').value = '';
-      myInfo.avatar = '';
-      localStorage.removeItem('chess_avatar');
-      if (state) updateLabels();
-    });
-
-    $('mainPlayBtn').addEventListener('click', showLobbyPlay);
-    $('backToMainBtn').addEventListener('click', showLobbyMain);
-    document.querySelectorAll('.botOpt').forEach(btn => {
-      btn.addEventListener('click', () => startBotGame(btn.dataset.bot));
-    });
-
-    $('createBtn').addEventListener('click', createRoom);
-    $('joinBtn').addEventListener('click', joinRoom);
-    $('quickPlayBtn').addEventListener('click', quickPlay);
-    $('cancelMMBtn').addEventListener('click', () => {
-      $('mmModal').hidden = true;
-      if (mmTimer) { clearTimeout(mmTimer); mmTimer = null; }
-      if (mmHandler && mqttClient) {
-        try { mqttClient.removeListener('message', mmHandler); } catch {}
-        mmHandler = null;
-      }
-      if (mqttClient) { try { mqttClient.end(); } catch {} mqttClient = null; }
-    });
-
-    $('newGameBtn').addEventListener('click', () => {
-      if (mode === 'bot' && botLevel) {
-        const id = Object.keys(BOTS).find(k => BOTS[k] === botLevel);
-        startBotGame(id);
-      } else if (mode === 'multiplayer') {
-        state = newState(); gameOver = false; moveHistory = []; lastMove = null;
-        selectedSq = null; legalMovesList = [];
-        window.__chessMoveHistory = moveHistory;
-        renderBoard();
-        if (mqttClient && roomCode)
-          mqttClient.publish(`chess/${roomCode}/state`, JSON.stringify({
-            board: state.board, turn: state.turn, castling: state.castling,
-            ep: state.ep, halfmove: state.halfmove, id: myId
-          }));
+    $('analysisOpenBtn')?.addEventListener('click', openAnalysis);
+    $('analysisInGameBtn')?.addEventListener('click', openAnalysis);
+    window.addEventListener('chess:open-analysis', openAnalysis);
+    $('analysisCloseBtn')?.addEventListener('click', () => {
+      $('analysisModal').hidden = true;
+      if (engine) {
+        try { engine.postMessage('quit'); engine.terminate(); } catch {}
+        engine = null; engineReady = false; engineThinking = false;
       }
     });
-    $('syncBtn').addEventListener('click', () => {
-      if (mode === 'multiplayer' && mqttClient && roomCode) {
-        mqttClient.publish(`chess/${roomCode}/sync`, JSON.stringify({ id: myId }));
-        addChatMsg('Система', 'Sync запрошен', false);
-      } else {
-        renderBoard();
-      }
-    });
-    $('drawBtn').addEventListener('click', offerDraw);
-    $('resignBtn').addEventListener('click', resign);
-    $('leaveBtn').addEventListener('click', leaveGame);
-    $('reviewBtn').addEventListener('click', openReview);
 
-    $('chatForm').addEventListener('submit', e => {
-      e.preventDefault();
-      const text = $('chatInput').value.trim();
-      if (!text) return;
-      addChatMsg(myInfo.name || 'Вы', text, true);
-      if (mode === 'multiplayer') publishChat(text);
-      $('chatInput').value = '';
-    });
-
-    $('winClose').addEventListener('click', () => { $('winOverlay').hidden = true; });
-    $('winExitBtn').addEventListener('click', () => { $('winOverlay').hidden = true; leaveGame(); });
-
-    $('acceptDrawBtn').addEventListener('click', () => {
-      $('drawModal').hidden = true;
-      if (mode === 'multiplayer' && mqttClient && roomCode)
-        mqttClient.publish(`chess/${roomCode}/draw`, JSON.stringify({ id: myId, accept: true }));
-      endGame('draw', 'Ничья по договорённости');
-    });
-    $('declineDrawBtn').addEventListener('click', () => { $('drawModal').hidden = true; });
-
-    $('customToggleLobbyBtn').addEventListener('click', () => {
-      buildCustomPanel(); $('customModal').hidden = false;
-    });
-    $('customToggleBtn').addEventListener('click', () => {
-      buildCustomPanel(); $('customModal').hidden = false;
-    });
-    $('customCloseBtn').addEventListener('click', () => { $('customModal').hidden = true; });
-    $('reviewCloseBtn').addEventListener('click', () => { $('reviewModal').hidden = true; });
-
-    $('copyCode').addEventListener('click', () => {
-      if (!roomCode) return;
-      navigator.clipboard?.writeText(roomCode).then(() => {
-        $('copyCode').textContent = '✓ скопировано';
-        setTimeout(() => $('copyCode').textContent = '📋 скопировать', 1500);
+    document.querySelectorAll('#anPalette .anPiece').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedPiece = btn.dataset.piece;
+        document.querySelectorAll('#anPalette .anPiece').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
       });
     });
+    document.querySelector('#anPalette .anPiece[data-piece="P"]')?.classList.add('active');
 
-    $('analysisInGameBtn')?.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('chess:open-analysis'));
+    $('anClearBtn')?.addEventListener('click', () => {
+      editBoard = new Array(64).fill(null);
+      renderEditorBoard();
     });
+    $('anStartBtn')?.addEventListener('click', () => {
+      loadFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    });
+    $('anApplyBtn')?.addEventListener('click', applyToGame);
+
+    $('anFenLoadBtn')?.addEventListener('click', () => {
+      const val = $('anFenInput').value.trim();
+      if (!val) return;
+      try {
+        loadFen(val);
+        $('anFenOut').textContent = 'FEN загружен: ' + fullFen();
+      } catch (e) {
+        $('anFenOut').textContent = 'Ошибка FEN: ' + e.message;
+      }
+    });
+    $('anFenCopyBtn')?.addEventListener('click', () => {
+      readEditorControls();
+      const fen = fullFen();
+      $('anFenOut').textContent = fen;
+      navigator.clipboard?.writeText(fen);
+    });
+
+    $('anPgnLoadBtn')?.addEventListener('click', () => {
+      const val = $('anPgnInput').value.trim();
+      if (!val) return;
+      const n = importPgn(val);
+      $('anPgnOut').textContent = 'Применено ходов: ' + n + '\nFEN: ' + fullFen();
+    });
+    $('anPgnExportBtn')?.addEventListener('click', () => {
+      const pgn = exportPgn();
+      $('anPgnOut').textContent = pgn;
+      $('anPgnInput').value = pgn;
+      navigator.clipboard?.writeText(pgn);
+    });
+
+    $('anEngineStartBtn')?.addEventListener('click', runEngine);
+    $('anEngineStopBtn')?.addEventListener('click', stopEngine);
+    $('anBestMoveBtn')?.addEventListener('click', applyBestMove);
+    $('anEngineFromGameBtn')?.addEventListener('click', takePositionFromGame);
+
+    bindTabs();
   }
 
-  // ====== Хуки для analysis.js ======
-  window.__chessGetState = () => state;
-  window.__chessGetMoveHistory = () => moveHistory;
-  window.__chessApplyPosition = function (fen) {
-    if (!state) return;
-    const parts = fen.trim().split(/\s+/);
-    const rows = parts[0].split('/');
-    if (rows.length !== 8) return;
-    const board = new Array(64).fill(null);
-    for (let r = 0; r < 8; r++) {
-      let f = 0;
-      for (const ch of rows[7 - r]) {
-        if (/\d/.test(ch)) { f += parseInt(ch, 10); continue; }
-        if (f > 7) return;
-        board[idx(f, r)] = ch;
-        f++;
-      }
-      if (f !== 8) return;
-    }
-    state.board = board;
-    state.turn = parts[1] === 'b' ? 'b' : 'w';
-    const cast = parts[2] || '-';
-    state.castling = {
-      wK: cast.includes('K'), wQ: cast.includes('Q'),
-      bK: cast.includes('k'), bQ: cast.includes('q')
-    };
-    const ep = parts[3] || '-';
-    state.ep = (ep !== '-' && ep.length === 2 && FILES.includes(ep[0]) && RANKS.includes(ep[1]))
-      ? idx(FILES.indexOf(ep[0]), RANKS.indexOf(ep[1])) : null;
-    state.halfmove = parseInt(parts[4] || '0', 10) || 0;
-    selectedSq = null; legalMovesList = []; lastMove = null;
-    gameOver = false;
-    renderBoard();
-    updateLabels();
-  };
-
   function init() {
-    loadProfile();
-    setBotImageFallbacks();
-    installImageFallback();
+    loadFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
     bindEvents();
-    initThemes();
-    initPieceSets();
-    window.__chessMoveHistory = moveHistory;
-    console.log('✅ script.js загружен');
+    setTimeout(renderPalette, 0);
+    setTimeout(renderPalette, 500);
+    console.log('✅ analysis.js загружен: FEN/PGN, редактор, Stockfish WASM');
   }
 
   if (document.readyState === 'loading')
