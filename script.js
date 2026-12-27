@@ -927,7 +927,8 @@ function setupBoardDragAndDrop() {
     addChatMsg('Система', 'Партия с ' + b.name + ' началась. Удачи!', false);
   }
 
-  const BROKER = 'wss://broker.emqx.io:8084/mqtt';
+  const BROKER = 'wss://test.mosquitto.org:8081/mqtt';
+
 
   function connectMQTT() {
     return new Promise((resolve, reject) => {
