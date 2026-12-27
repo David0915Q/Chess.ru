@@ -34,7 +34,7 @@
   let engineThinking = false;
 
   // ============================================================
-  // ФИГУРЫ ИЗ АКТИВНОГО НАБОРА (с надёжным fallback)
+  // ФИГУРЫ ИЗ АКТИВНОГО НАБОРА (с гарантированным fallback)
   // ============================================================
   function getAnalysisPieceValue(code) {
     if (typeof window.__chessGetPieceValue === 'function') {
@@ -74,12 +74,22 @@
       img.style.display = 'block';
       img.alt = code;
       img.dataset.fallback = PIECE_UNICODE[code];
-      img.onerror = () => {
+
+      let done = false;
+      const fallback = () => {
+        if (done) return;
+        done = true;
         img.remove();
         el.textContent = PIECE_UNICODE[code];
       };
-      img.src = v; // src ставится ПОСЛЕ onerror
+      img.onerror = fallback;
+      img.onload = () => { if (img.naturalWidth === 0) fallback(); };
+      img.src = v;
       el.appendChild(img);
+
+      setTimeout(() => {
+        if (!done && img.isConnected && img.naturalWidth === 0) fallback();
+      }, 400);
     } else {
       el.textContent = v || PIECE_UNICODE[code];
     }
@@ -155,7 +165,7 @@
   }
 
   // ============================================================
-  // ГЕНЕРАЦИЯ ХОДОВ (упрощённая, для SAN-парсера)
+  // ГЕНЕРАЦИЯ ХОДОВ
   // ============================================================
   function pseudoMoves(board, color) {
     const moves = [];
@@ -630,7 +640,6 @@
   function init() {
     loadFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
     bindEvents();
-    // Палитра может отрисоваться до script.js — повторим после загрузки
     setTimeout(renderPalette, 0);
     setTimeout(renderPalette, 500);
     console.log('✅ analysis.js загружен: FEN/PGN, редактор, Stockfish WASM');
