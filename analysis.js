@@ -34,21 +34,21 @@
   let engineThinking = false;
 
   // ============================================================
-  // ФИГУРЫ ИЗ АКТИВНОГО НАБОРА (с защитой от битых data-URI)
+  // ФИГУРЫ: ВСЕГДА ВОЗВРАЩАЕМ ЮНИКОД, ЕСЛИ КАРТИНКИ НЕТ/БИТАЯ
   // ============================================================
   function getAnalysisPieceValue(code) {
-    const check = v => {
-      if (!v || typeof v !== 'string') return null;
+    const isValid = v => {
+      if (typeof v !== 'string') return false;
       const t = v.trim();
-      if (!t) return null;
-      if (t.startsWith('data:') && t.length < 50) return null;
-      return t;
+      if (!t) return false;
+      if (t.startsWith('data:') && t.length < 50) return false;
+      return true;
     };
 
     if (typeof window.__chessGetPieceValue === 'function') {
       try {
-        const v = check(window.__chessGetPieceValue(code));
-        if (v) return v;
+        const v = window.__chessGetPieceValue(code);
+        if (isValid(v)) return v;
       } catch {}
     }
     try {
@@ -64,8 +64,8 @@
         ...custom
       ];
       const set = all.find(s => s.id === setId) || all[0];
-      const v = check(set && set.pieces && set.pieces[code]);
-      if (v) return v;
+      const v = set && set.pieces && set.pieces[code];
+      if (isValid(v)) return v;
     } catch {}
     return PIECE_UNICODE[code];
   }
@@ -97,9 +97,9 @@
 
       setTimeout(() => {
         if (!done && img.isConnected && img.naturalWidth === 0) fallback();
-      }, 400);
+      }, 300);
     } else {
-      el.textContent = v || PIECE_UNICODE[code];
+      el.textContent = PIECE_UNICODE[code];
     }
   }
 
