@@ -34,13 +34,21 @@
   let engineThinking = false;
 
   // ============================================================
-  // ФИГУРЫ ИЗ АКТИВНОГО НАБОРА (с гарантированным fallback)
+  // ФИГУРЫ ИЗ АКТИВНОГО НАБОРА (с защитой от битых data-URI)
   // ============================================================
   function getAnalysisPieceValue(code) {
+    const check = v => {
+      if (!v || typeof v !== 'string') return null;
+      const t = v.trim();
+      if (!t) return null;
+      if (t.startsWith('data:') && t.length < 50) return null;
+      return t;
+    };
+
     if (typeof window.__chessGetPieceValue === 'function') {
       try {
-        const v = window.__chessGetPieceValue(code);
-        if (v && typeof v === 'string' && v.trim() !== '') return v;
+        const v = check(window.__chessGetPieceValue(code));
+        if (v) return v;
       } catch {}
     }
     try {
@@ -56,8 +64,8 @@
         ...custom
       ];
       const set = all.find(s => s.id === setId) || all[0];
-      const v = set && set.pieces && set.pieces[code];
-      if (v && typeof v === 'string' && v.trim() !== '') return v;
+      const v = check(set && set.pieces && set.pieces[code]);
+      if (v) return v;
     } catch {}
     return PIECE_UNICODE[code];
   }
