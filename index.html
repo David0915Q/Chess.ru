@@ -112,13 +112,16 @@
     </div>
 
     <div class="sec">
-      <h3>🌐 Мультиплеер</h3>
-      <button id="createBtn" class="bigBtn ghost" type="button">🎲 Создать комнату</button>
-      <div class="or">— или —</div>
-      <input id="codeInput" maxlength="8" placeholder="Введите код (например, 1234)" autocomplete="off">
-      <button id="joinBtn" class="bigBtn ghost" type="button">🔑 Войти по коду</button>
-      <div id="lobbyStatus"></div>
+      <h3>🌐 Мультиплеер (P2P без серверов)</h3>
+      <button id="createBtn" class="bigBtn ghost" type="button">1️⃣ Создать игру (код для друга)</button>
+      <textarea id="p2pOfferOut" rows="2" readonly placeholder="Тут появится ваш код — скопируйте и отправьте другу" style="width:100%;margin-top:6px;background:#0f1218;color:#67e08b;border:1px solid #333c4f;border-radius:8px;padding:6px;font-size:11px;" hidden></textarea>
+
+      <div class="or">— или вставьте код от друга —</div>
+      <textarea id="codeInput" rows="2" placeholder="Вставьте код приглашения или код-ответ друга сюда" style="width:100%;background:#0f1218;color:#fff;border:1px solid #333c4f;border-radius:8px;padding:6px;font-size:11px;"></textarea>
+      <button id="joinBtn" class="bigBtn ghost" type="button" style="margin-top:6px;">2️⃣ Подключиться / Принять ответ</button>
+      <div id="lobbyStatus" style="margin-top:8px;font-size:12px;color:#e8c95c;"></div>
     </div>
+
 
     <button id="backToMainBtn" class="bigBtn ghost" type="button" style="margin-top: 20px; border-color: #a33; color: #ff9a9a;">⬅️ Назад</button>
   </div>
