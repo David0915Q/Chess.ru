@@ -33,9 +33,6 @@
   let bestMoveUci = null;
   let engineThinking = false;
 
-  // ============================================================
-  // ФИГУРЫ: ВСЕГДА ВОЗВРАЩАЕМ ЮНИКОД, ЕСЛИ КАРТИНКИ НЕТ/БИТАЯ
-  // ============================================================
   function getAnalysisPieceValue(code) {
     const isValid = v => {
       if (typeof v !== 'string') return false;
@@ -103,9 +100,6 @@
     }
   }
 
-  // ============================================================
-  // FEN
-  // ============================================================
   function boardToFen(board) {
     let fen = '';
     for (let r = 7; r >= 0; r--) {
@@ -172,9 +166,6 @@
     renderEditorBoard();
   }
 
-  // ============================================================
-  // ГЕНЕРАЦИЯ ХОДОВ
-  // ============================================================
   function pseudoMoves(board, color) {
     const moves = [];
     for (let i = 0; i < 64; i++) {
@@ -241,9 +232,6 @@
     board[move.from] = null;
   }
 
-  // ============================================================
-  // SAN-ПАРСЕР
-  // ============================================================
   function parseSan(board, color, san) {
     san = san.replace(/[+#!?]+$/g, '');
     if (san === 'O-O' || san === '0-0') {
@@ -278,9 +266,6 @@
     return cand[0] || null;
   }
 
-  // ============================================================
-  // PGN
-  // ============================================================
   function exportPgn() {
     const hist = (window.__chessGetMoveHistory && window.__chessGetMoveHistory()) ||
                  window.__chessMoveHistory || [];
@@ -328,9 +313,6 @@
     return applied;
   }
 
-  // ============================================================
-  // РЕНДЕР РЕДАКТОРА
-  // ============================================================
   function renderEditorBoard() {
     const el = $('anBoard');
     if (!el) return;
@@ -386,9 +368,6 @@
     editFullmove = Math.max(1, parseInt($('anFullmove').value, 10) || 1);
   }
 
-  // ============================================================
-  // STOCKFISH
-  // ============================================================
   function ensureEngine() {
     if (engine && engineReady) return Promise.resolve(engine);
     return new Promise((resolve, reject) => {
@@ -544,9 +523,6 @@
     }
   }
 
-  // ============================================================
-  // ВКЛАДКИ И ПАЛИТРА
-  // ============================================================
   function bindTabs() {
     document.querySelectorAll('.anTab').forEach(tab => {
       tab.addEventListener('click', () => {
@@ -574,9 +550,6 @@
     syncEditorControls();
   }
 
-  // ============================================================
-  // СОБЫТИЯ
-  // ============================================================
   function bindEvents() {
     $('analysisOpenBtn')?.addEventListener('click', openAnalysis);
     $('analysisInGameBtn')?.addEventListener('click', openAnalysis);
