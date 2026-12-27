@@ -34,12 +34,14 @@
   let engineThinking = false;
 
   // ============================================================
-  // ПОЛУЧЕНИЕ ФИГУРЫ ИЗ АКТИВНОГО НАБОРА
+  // ФИГУРЫ ИЗ АКТИВНОГО НАБОРА (с надёжным fallback)
   // ============================================================
   function getAnalysisPieceValue(code) {
     if (typeof window.__chessGetPieceValue === 'function') {
-      const v = window.__chessGetPieceValue(code);
-      if (v) return v;
+      try {
+        const v = window.__chessGetPieceValue(code);
+        if (v && typeof v === 'string' && v.trim() !== '') return v;
+      } catch {}
     }
     try {
       const setId = localStorage.getItem('chess_piece_set') || 'classic';
@@ -54,23 +56,32 @@
         ...custom
       ];
       const set = all.find(s => s.id === setId) || all[0];
-      if (set && set.pieces && set.pieces[code]) return set.pieces[code];
+      const v = set && set.pieces && set.pieces[code];
+      if (v && typeof v === 'string' && v.trim() !== '') return v;
     } catch {}
     return PIECE_UNICODE[code];
   }
 
   function renderAnalysisPiece(el, code) {
+    el.innerHTML = '';
     const v = getAnalysisPieceValue(code);
     if (typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http'))) {
       const img = document.createElement('img');
       img.className = 'piece-img';
-      img.src = v;
+      img.style.width = '100%';
+      img.style.height = '100%';
+      img.style.objectFit = 'contain';
+      img.style.display = 'block';
       img.alt = code;
       img.dataset.fallback = PIECE_UNICODE[code];
-      img.onerror = () => { img.remove(); el.textContent = PIECE_UNICODE[code]; };
+      img.onerror = () => {
+        img.remove();
+        el.textContent = PIECE_UNICODE[code];
+      };
+      img.src = v; // src ставится ПОСЛЕ onerror
       el.appendChild(img);
     } else {
-      el.textContent = v;
+      el.textContent = v || PIECE_UNICODE[code];
     }
   }
 
@@ -534,7 +545,6 @@
     document.querySelectorAll('#anPalette .anPiece').forEach(btn => {
       const code = btn.dataset.piece;
       if (code === '') return;
-      btn.textContent = '';
       renderAnalysisPiece(btn, code);
     });
   }
@@ -619,8 +629,10 @@
 
   function init() {
     loadFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
-    renderPalette();
     bindEvents();
+    // Палитра может отрисоваться до script.js — повторим после загрузки
+    setTimeout(renderPalette, 0);
+    setTimeout(renderPalette, 500);
     console.log('✅ analysis.js загружен: FEN/PGN, редактор, Stockfish WASM');
   }
 
