@@ -927,225 +927,188 @@ function setupBoardDragAndDrop() {
     addChatMsg('Система', 'Партия с ' + b.name + ' началась. Удачи!', false);
   }
 
-  const BROKER = 'wss://broker.emqx.io:443/mqtt';
+    let rtcPeer = null;
+  let rtcChannel = null;
 
+  function sendNet(obj) {
+    if (rtcChannel && rtcChannel.readyState === 'open') {
+      rtcChannel.send(JSON.stringify(obj));
+    }
+  }
 
-  function connectMQTT() {
-    return new Promise((resolve, reject) => {
-      if (mqttClient) { resolve(mqttClient); return; }
-      if (typeof mqtt === 'undefined') { reject(new Error('MQTT не загружен')); return; }
+  function setupDataChannel(ch) {
+    rtcChannel = ch;
+    ch.onopen = () => {
+      $('connStatus').textContent = 'Подключено';
+      $('connStatus').className = 'pill ok';
+      sendNet({ type: 'meta', id: myId, name: myInfo.name, avatar: myInfo.avatar, color: myColor });
+      addChatMsg('Система', 'Прямое соединение установлено!', false);
+    };
+    ch.onmessage = e => {
       try {
-        mqttClient = mqtt.connect(BROKER, {
-          clientId: 'chess_' + myId,
-          connectTimeout: 5000,
-          reconnectPeriod: 0
-        });
-        mqttClient.on('connect', () => resolve(mqttClient));
-        mqttClient.on('error', err => { mqttClient = null; reject(err); });
-        setTimeout(() => {
-          if (mqttClient && !mqttClient.connected) {
-            try { mqttClient.end(); } catch {}
-            mqttClient = null;
-            reject(new Error('Таймаут подключения'));
-          }
-        }, 7000);
-      } catch (e) { reject(e); }
-    });
+        const d = JSON.parse(e.data);
+        if (d.type === 'move') onRemoteMove(d);
+        else if (d.type === 'meta') onRemoteMeta(d);
+        else if (d.type === 'chat') onRemoteChat(d);
+        else if (d.type === 'draw') onRemoteDraw(d);
+        else if (d.type === 'leave') onRemoteLeave(d);
+        else if (d.type === 'sync') onRemoteSync(d);
+        else if (d.type === 'state') onRemoteState(d);
+      } catch {}
+    };
+    ch.onclose = () => {
+      $('connStatus').textContent = 'Отключено';
+      $('connStatus').className = 'pill err';
+      addChatMsg('Система', 'Соперник отключился', false);
+    };
   }
 
   function publishMove(move) {
-    if (!mqttClient || !roomCode) return;
-    mqttClient.publish(`chess/${roomCode}/move`, JSON.stringify({
-      from: move.from, to: move.to, promo: move.promo || null,
-      castle: move.castle || null, ep: move.ep || null, fromId: myId
-    }));
+    sendNet({
+      type: 'move', from: move.from, to: move.to,
+      promo: move.promo || null, castle: move.castle || null,
+      ep: move.ep || null, fromId: myId
+    });
   }
 
   function publishMeta() {
-    if (!mqttClient || !roomCode) return;
-    mqttClient.publish(`chess/${roomCode}/meta`, JSON.stringify({
-      id: myId, name: myInfo.name, avatar: myInfo.avatar, color: myColor
-    }));
+    sendNet({ type: 'meta', id: myId, name: myInfo.name, avatar: myInfo.avatar, color: myColor });
   }
 
   function publishChat(text) {
-    if (!mqttClient || !roomCode) return;
-    mqttClient.publish(`chess/${roomCode}/chat`, JSON.stringify({
-      id: myId, name: myInfo.name, text
-    }));
+    sendNet({ type: 'chat', id: myId, name: myInfo.name, text });
   }
 
-  function subscribeRoom(code) {
-    if (!mqttClient) return;
-    if (mqttMsgHandler) mqttClient.removeListener('message', mqttMsgHandler);
-    mqttMsgHandler = (topic, payload) => {
-      try {
-        const data = JSON.parse(payload.toString());
-        if (topic === `chess/${code}/move`) onRemoteMove(data);
-        else if (topic === `chess/${code}/meta`) onRemoteMeta(data);
-        else if (topic === `chess/${code}/chat`) onRemoteChat(data);
-        else if (topic === `chess/${code}/draw`) onRemoteDraw(data);
-        else if (topic === `chess/${code}/leave`) onRemoteLeave(data);
-        else if (topic === `chess/${code}/sync`) onRemoteSync(data);
-        else if (topic === `chess/${code}/state`) onRemoteState(data);
-      } catch {}
-    };
-    mqttClient.on('message', mqttMsgHandler);
-    mqttClient.subscribe([
-      `chess/${code}/move`, `chess/${code}/meta`, `chess/${code}/chat`,
-      `chess/${code}/draw`, `chess/${code}/leave`, `chess/${code}/sync`,
-      `chess/${code}/state`
-    ]);
-  }
-
-    function onRemoteMove(data) {
-    if (data.fromId === myId || !state) return;
-    if (gameOver || mode !== 'multiplayer') return;
+  function onRemoteMove(data) {
+    if (data.fromId === myId || !state || gameOver || mode !== 'multiplayer') return;
     const legal = legalMoves(state);
     const move = legal.find(m =>
-      m.from === data.from &&
-      m.to === data.to &&
+      m.from === data.from && m.to === data.to &&
       (m.promo || null) === (data.promo || null)
     );
-    if (move) {
-      performMove(move, false);
-    } else {
-      // Если позиции разошлись — автоматически запрашиваем синхронизацию
-      if (mqttClient && roomCode) {
-        mqttClient.publish(`chess/${roomCode}/sync`, JSON.stringify({ id: myId }));
-      }
-    }
+    if (move) performMove(move, false);
   }
 
   function onRemoteMeta(data) {
     if (data.id === myId) return;
-    const isNew = oppInfo.name !== data.name;
     oppInfo = { name: data.name || 'Соперник', avatar: data.avatar || '' };
     updateLabels();
-    $('connStatus').textContent = 'Подключено';
-    $('connStatus').className = 'pill ok';
-    // Отправляем свои данные в ответ, чтобы первый игрок тоже увидел нас
-    if (isNew) {
-      publishMeta();
-      addChatMsg('Система', 'Соперник подключился: ' + oppInfo.name, false);
-    }
   }
 
   function onRemoteChat(data) {
     if (data.id === myId) return;
     addChatMsg(data.name || 'Соперник', data.text, false);
   }
+
   function onRemoteDraw(data) {
     if (data.id === myId) return;
     if (data.accept) endGame('draw', 'Ничья по договорённости');
     else $('drawModal').hidden = false;
   }
+
   function onRemoteLeave(data) {
     if (data.id === myId) return;
     addChatMsg('Система', 'Соперник покинул игру', false);
     endGame('win', 'Соперник вышел');
   }
+
   function onRemoteSync(data) {
-    if (data.id === myId || !mqttClient || !state) return;
-    mqttClient.publish(`chess/${roomCode}/state`, JSON.stringify({
-      board: state.board, turn: state.turn, castling: state.castling,
-      ep: state.ep, halfmove: state.halfmove, id: myId
-    }));
-  }
-  function onRemoteState(data) {
     if (data.id === myId || !state) return;
-    if (!Array.isArray(data.board) || data.board.length !== 64) return;
+    sendNet({
+      type: 'state', board: state.board, turn: state.turn,
+      castling: state.castling, ep: state.ep, halfmove: state.halfmove, id: myId
+    });
+  }
+
+  function onRemoteState(data) {
+    if (data.id === myId || !state || !Array.isArray(data.board)) return;
     state.board = data.board.slice();
     state.turn = data.turn === 'b' ? 'b' : 'w';
     state.castling = data.castling || state.castling;
     state.ep = data.ep;
     state.halfmove = data.halfmove || 0;
-    selectedSq = null;
-    legalMovesList = [];
+    selectedSq = null; legalMovesList = [];
     renderBoard();
   }
 
-  function genCode() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+  function waitIce(pc) {
+    return new Promise(res => {
+      if (pc.iceGatheringState === 'complete') return res();
+      const check = () => {
+        if (pc.iceGatheringState === 'complete') {
+          pc.removeEventListener('icegatheringstatechange', check);
+          res();
+        }
+      };
+      pc.addEventListener('icegatheringstatechange', check);
+      setTimeout(res, 2000);
+    });
   }
 
   async function createRoom() {
-    $('lobbyStatus').textContent = 'Подключение...';
-    try {
-      await connectMQTT();
-      roomCode = genCode();
-      myColor = 'w';
-      subscribeRoom(roomCode);
-      publishMeta();
-      $('lobbyStatus').textContent = 'Комната создана: ' + roomCode + '. Ждём соперника...';
-      startMultiplayerGame();
-    } catch (e) {
-      $('lobbyStatus').textContent = 'Ошибка: ' + e.message;
-    }
+    $('lobbyStatus').textContent = 'Генерация кода...';
+    if (rtcPeer) { try { rtcPeer.close(); } catch {} }
+    myColor = 'w';
+    roomCode = 'P2P';
+
+    rtcPeer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:https://google.com' }] });
+    setupDataChannel(rtcPeer.createDataChannel('chess'));
+
+    const offer = await rtcPeer.createOffer();
+    await rtcPeer.setLocalDescription(offer);
+    await waitIce(rtcPeer);
+
+    const code = btoa(JSON.stringify(rtcPeer.localDescription));
+    const box = $('p2pOfferOut');
+    box.hidden = false;
+    box.value = code;
+    navigator.clipboard?.writeText(code);
+    $('lobbyStatus').textContent = 'Код скопирован! Отправьте его другу, а его ответ вставьте ниже и нажмите «Подключиться».';
   }
 
   async function joinRoom() {
-    const code = $('codeInput').value.trim();
-    if (!/^\d{3,8}$/.test(code)) {
-      $('lobbyStatus').textContent = 'Введите корректный код';
+    const raw = $('codeInput').value.trim();
+    if (!raw) { $('lobbyStatus').textContent = 'Вставьте код от друга!'; return; }
+
+    let desc;
+    try { desc = JSON.parse(atob(raw)); }
+    catch { $('lobbyStatus').textContent = 'Неверный формат кода'; return; }
+
+    // Если это ответ от друга (мы создавали игру)
+    if (desc.type === 'answer' && rtcPeer) {
+      await rtcPeer.setRemoteDescription(desc);
+      $('lobbyStatus').textContent = 'Подключаемся...';
+      startMultiplayerGame();
       return;
     }
-    $('lobbyStatus').textContent = 'Подключение...';
-    try {
-      await connectMQTT();
-      roomCode = code;
+
+    // Если это приглашение от друга (мы заходим за чёрных)
+    if (desc.type === 'offer') {
+      $('lobbyStatus').textContent = 'Создание ответа...';
+      if (rtcPeer) { try { rtcPeer.close(); } catch {} }
       myColor = 'b';
-      subscribeRoom(code);
-      publishMeta();
-      $('lobbyStatus').textContent = 'Подключились к комнате ' + code;
+      roomCode = 'P2P';
+
+      rtcPeer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:https://google.com' }] });
+      rtcPeer.ondatachannel = e => setupDataChannel(e.channel);
+
+      await rtcPeer.setRemoteDescription(desc);
+      const answer = await rtcPeer.createAnswer();
+      await rtcPeer.setLocalDescription(answer);
+      await waitIce(rtcPeer);
+
+      const ansCode = btoa(JSON.stringify(rtcPeer.localDescription));
+      const box = $('p2pOfferOut');
+      box.hidden = false;
+      box.value = ansCode;
+      navigator.clipboard?.writeText(ansCode);
+      $('lobbyStatus').textContent = 'Код-ответ скопирован! Отправьте его другу и ждите запуска.';
       startMultiplayerGame();
-    } catch (e) {
-      $('lobbyStatus').textContent = 'Ошибка: ' + e.message;
     }
   }
 
-  async function quickPlay() {
-    $('mmModal').hidden = false;
-    $('mmStatus').textContent = 'Поиск соперника...';
-    try {
-      await connectMQTT();
-      const code = genCode();
-      roomCode = code;
-      myColor = 'w';
-      subscribeRoom(code);
-      publishMeta();
-      mqttClient.publish('chess/matchmaking', JSON.stringify({
-        id: myId, code, name: myInfo.name, avatar: myInfo.avatar
-      }));
-      mmTimer = setTimeout(() => {
-        if (!oppInfo.name || oppInfo.name === 'Соперник') {
-          $('mmStatus').textContent = 'Соперник не найден. Попробуйте создать комнату.';
-          setTimeout(() => { $('mmModal').hidden = true; }, 2000);
-        }
-      }, 10000);
-      mqttClient.subscribe('chess/matchmaking');
-      mmHandler = (topic, payload) => {
-        if (topic !== 'chess/matchmaking') return;
-        try {
-          const d = JSON.parse(payload.toString());
-          if (d.id !== myId && d.code) {
-            clearTimeout(mmTimer);
-            mqttClient.unsubscribe('chess/matchmaking');
-            mqttClient.removeListener('message', mmHandler);
-            mmHandler = null;
-            roomCode = d.code;
-            myColor = 'b';
-            subscribeRoom(roomCode);
-            publishMeta();
-            $('mmModal').hidden = true;
-            startMultiplayerGame();
-          }
-        } catch {}
-      };
-      mqttClient.on('message', mmHandler);
-    } catch (e) {
-      $('mmStatus').textContent = 'Ошибка: ' + e.message;
-    }
+  function quickPlay() {
+    createRoom();
   }
 
   function startMultiplayerGame() {
@@ -1157,11 +1120,10 @@ function setupBoardDragAndDrop() {
     window.__chessMoveHistory = moveHistory;
     showGame();
     renderBoard();
-    $('connStatus').textContent = 'Ожидание...';
-    $('connStatus').className = 'pill wait';
+    $('connStatus').textContent = (rtcChannel && rtcChannel.readyState === 'open') ? 'Подключено' : 'Ожидание...';
+    $('connStatus').className = (rtcChannel && rtcChannel.readyState === 'open') ? 'pill ok' : 'pill wait';
     $('chatLog').innerHTML = '';
     chatMessages = [];
-    addChatMsg('Система', 'Комната: ' + roomCode, false);
   }
 
   function addChatMsg(author, text, mine) {
