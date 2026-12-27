@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess.us</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="GR/chess.png" type="image/png">
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js" defer></script>
+</head>
+<body>
+
+<div id="lobby">
+  <div id="lobbyPlayers" class="playersBadge">
+    <span id="lobbyPlayersDot" class="dot offline"></span>
+    <span id="lobbyPlayersText">Игроков в комнате: —</span>
+  </div>
+
+  <div id="lobbyMain">
+    <h1>♞ Шахматы онлайн</h1>
+    <p class="sub">Добро пожаловать!</p>
+
+    <div class="profileCard">
+      <label class="profileAvatar" for="avatarInput" title="Загрузить аватар">
+        <img id="myAvatarPreview" alt="Аватар">
+        <input id="avatarInput" type="file" accept="image/*" hidden>
+      </label>
+      <input id="nicknameInput" class="profileNameInput" maxlength="20" placeholder="Ваш никнейм" autocomplete="off">
+      <button class="avatarResetBtn" id="avatarResetBtn" title="Сбросить аватар" type="button">✕</button>
+    </div>
+
+    <button id="mainPlayBtn" class="bigBtn" type="button" style="margin-bottom: 12px;">🎮 Играть</button>
+    <button id="customToggleLobbyBtn" class="bigBtn ghost" type="button">🎨 Открыть кастомизацию</button>
+    <button id="analysisOpenBtn" class="bigBtn ghost" type="button" style="margin-top:10px;">🔬 Анализ и редактор позиций</button>
+  </div>
+
+  <div id="lobbyPlay" hidden>
+    <h1>🎮 Играть</h1>
+    <p class="sub">Выберите режим</p>
+
+    <div class="sec">
+      <h3>⚡ Быстрая игра</h3>
+      <button id="quickPlayBtn" class="bigBtn" type="button" style="background:linear-gradient(180deg,#67e08b,#3a8c56); margin-bottom: 8px;">⚡ Найти соперника</button>
+    </div>
+
+    <div class="sec">
+      <h3>🤖 Игра с ботом</h3>
+      <div class="grid botGrid">
+        <button class="opt botOpt" data-bot="fish" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Fish" class="botImg" alt="Рыбка" data-fallback="🐟">
+          <span class="botName">Рыбка</span><small>400 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="kitten" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Kitten" class="botImg" alt="Котёнок" data-fallback="🐱">
+          <span class="botName">Котёнок</span><small>800 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="dog" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Dog" class="botImg" alt="Собачка" data-fallback="🐶">
+          <span class="botName">Собачка</span><small>1000 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="fox" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Fox" class="botImg" alt="Лисёнок" data-fallback="🦊">
+          <span class="botName">Лисёнок</span><small>1200 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="owl" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Owl" class="botImg" alt="Сова" data-fallback="🦉">
+          <span class="botName">Сова</span><small>1600 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="grandmaster" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Grandmaster" class="botImg" alt="Гроссмейстер" data-fallback="🎩">
+          <span class="botName">Гроссмейстер</span><small>1800 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="robot" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Robot" class="botImg" alt="Робот" data-fallback="🤖">
+          <span class="botName">Робот</span><small>2000 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="alien" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=Alien" class="botImg" alt="Пришелец" data-fallback="👽">
+          <span class="botName">Пришелец</span><small>2500 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="king" type="button">
+          <img src="https://api.dicebear.com/7.x/bottts/svg?seed=King" class="botImg" alt="Король" data-fallback="👑">
+          <span class="botName">Король</span><small>2800 ELO</small>
+        </button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>🐱 Cats 2023 (Chess.com)</h3>
+      <div class="grid botGrid">
+        <button class="opt botOpt" data-bot="scaredycat" type="button">
+          <img src="Bots/scaredycat.png" class="botImg" alt="Scaredy Cat" data-fallback="😿">
+          <span class="botName">Scaredy Cat</span><small>800 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="angrycat" type="button">
+          <img src="Bots/angrycat.png" class="botImg" alt="Angry Cat" data-fallback="😾">
+          <span class="botName">Angry Cat</span><small>1000 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="grumpers" type="button">
+          <img src="Bots/grumpers.png" class="botImg" alt="Mr. Grumpers" data-fallback="😼">
+          <span class="botName">Mr. Grumpers</span><small>1200 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="catspurrov" type="button">
+          <img src="Bots/catspurrov.png" class="botImg" alt="Catspurrov" data-fallback="🐈">
+          <span class="botName">Catspurrov</span><small>1400 ELO</small>
+        </button>
+        <button class="opt botOpt" data-bot="mittens" type="button">
+          <img src="Bots/mittens.png" class="botImg" alt="Mittens" data-fallback="😼" style="border: 2px solid #ff8a3d;">
+          <span class="botName">Mittens</span><small style="color:#ff8a3d;font-weight:bold;">1 ELO</small>
+        </button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>🌐 Мультиплеер</h3>
+      <button id="createBtn" class="bigBtn ghost" type="button">🎲 Создать комнату</button>
+      <div class="or">— или —</div>
+      <input id="codeInput" maxlength="8" placeholder="Введите код (например, 1234)" autocomplete="off">
+      <button id="joinBtn" class="bigBtn ghost" type="button">🔑 Войти по коду</button>
+      <div id="lobbyStatus"></div>
+    </div>
+
+    <button id="backToMainBtn" class="bigBtn ghost" type="button" style="margin-top: 20px; border-color: #a33; color: #ff9a9a;">⬅️ Назад</button>
+  </div>
+</div>
+
+<div id="game" hidden>
+  <div id="boardWrap">
+    <div id="board"></div>
+    <canvas id="drawCanvas"></canvas>
+    <div id="promo" hidden></div>
+  </div>
+  <div id="panel">
+    <div id="playersInfo" class="playersInfo">
+      <div class="playerCard" id="myPlayerCard">
+        <img class="playerAvatar" id="myPlayerAvatar" alt="Вы">
+        <div class="playerMeta">
+          <div class="playerName" id="myPlayerName">Вы</div>
+          <div class="playerColor" id="myPlayerColor"></div>
+        </div>
+      </div>
+      <div class="playerCard" id="oppPlayerCard">
+        <img class="playerAvatar" id="oppPlayerAvatar" alt="Соперник">
+        <div class="playerMeta">
+          <div class="playerName" id="oppPlayerName">Соперник</div>
+          <div class="playerColor" id="oppPlayerColor"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="roomBadge">
+      <div class="lb">Код комнаты</div>
+      <div class="cd" id="roomCodeBig">—</div>
+      <div class="cp" id="copyCode" role="button" tabindex="0" aria-label="Скопировать код комнаты">📋 скопировать</div>
+    </div>
+
+    <div id="gamePlayers" class="playersBadge" style="display:none">
+      <span id="gamePlayersDot" class="dot offline"></span>
+      <span id="gamePlayersText">Игроков в комнате: —</span>
+    </div>
+
+    <div class="row">
+      <span>Комната: <b id="roomLabel">—</b></span>
+      <span id="connStatus" class="pill wait">…</span>
+    </div>
+    <div id="colorLabel" class="row" style="color:#9aa3b7">—</div>
+    <div id="turnLabel">—</div>
+    <div id="statusLabel"></div>
+    <div class="btnRow">
+      <button id="newGameBtn" type="button">Новая игра</button>
+      <button id="syncBtn" type="button">🔄 Sync</button>
+    </div>
+    <div class="btnRow">
+      <button id="drawBtn" type="button"><img src="GR/draw_32x.png" class="btn-icon" alt="" data-fallback="🤝"> Ничья</button>
+      <button id="resignBtn" type="button"><img src="GR/resign_32x.png" class="btn-icon" alt="" data-fallback="🏳️"> Сдаться</button>
+    </div>
+    <div class="btnRow">
+      <button id="leaveBtn" type="button" style="border-color:#a33; color:#ff9a9a;">🚪 Выйти</button>
+    </div>
+    <div class="btnRow">
+      <button id="reviewBtn" type="button">📊 Разбор партии</button>
+    </div>
+    <div class="btnRow">
+      <button id="customToggleBtn" type="button">🎨 Кастомизация</button>
+    </div>
+    <div class="btnRow">
+      <button id="analysisInGameBtn" type="button">🔬 Анализ</button>
+    </div>
+    <div id="chatLog"></div>
+    <form id="chatForm">
+      <input id="chatInput" placeholder="Сообщение..." autocomplete="off" maxlength="200" aria-label="Сообщение">
+      <button type="submit">➤</button>
+    </form>
+  </div>
+</div>
+
+<div id="drawModal" hidden>
+  <div class="dbox">
+    <h3>🤝 Предложение ничьей</h3>
+    <p>Соперник предлагает ничью. Принять?</p>
+    <div class="btns">
+      <button id="acceptDrawBtn" type="button">Принять</button>
+      <button id="declineDrawBtn" type="button">Отклонить</button>
+    </div>
+  </div>
+</div>
+
+<div id="mmModal" hidden>
+  <div class="dbox">
+    <h3>⚡ Быстрая игра</h3>
+    <p id="mmStatus">Поиск соперника...</p>
+    <div class="spinner"></div>
+    <button id="cancelMMBtn" class="wc ghost" type="button" style="margin-top: 15px;">Отмена</button>
+  </div>
+</div>
+
+<div id="customModal" hidden>
+  <div class="cmBox">
+    <div class="cmHead">
+      <h3>🎨 Кастомизация</h3>
+      <button id="customCloseBtn" class="cmClose" type="button" aria-label="Закрыть">✕</button>
+    </div>
+    <div id="customPanel" class="customPanel"></div>
+  </div>
+</div>
+
+<div id="reviewModal" hidden>
+  <div class="rvBox">
+    <div class="cmHead">
+      <h3>📊 Разбор партии</h3>
+      <button id="reviewCloseBtn" class="cmClose" type="button" aria-label="Закрыть">✕</button>
+    </div>
+    <div id="reviewSummary" class="rvSummary"></div>
+    <div id="reviewList" class="rvList"></div>
+  </div>
+</div>
+
+<!-- ===== Анализ и редактор позиций ===== -->
+<div id="analysisModal" hidden>
+  <div class="anBox">
+    <div class="cmHead">
+      <h3>🔬 Анализ и редактор позиций</h3>
+      <button id="analysisCloseBtn" class="cmClose" type="button" aria-label="Закрыть">✕</button>
+    </div>
+
+    <div class="anTabs">
+      <button class="anTab active" data-tab="editor" type="button">Редактор</button>
+      <button class="anTab" data-tab="fen" type="button">FEN</button>
+      <button class="anTab" data-tab="pgn" type="button">PGN</button>
+      <button class="anTab" data-tab="engine" type="button">Stockfish</button>
+    </div>
+
+    <div class="anPane" id="anPaneEditor">
+      <div class="anPalette" id="anPalette">
+        <button class="anPiece" data-piece="K" type="button">♔</button>
+        <button class="anPiece" data-piece="Q" type="button">♕</button>
+        <button class="anPiece" data-piece="R" type="button">♖</button>
+        <button class="anPiece" data-piece="B" type="button">♗</button>
+        <button class="anPiece" data-piece="N" type="button">♘</button>
+        <button class="anPiece" data-piece="P" type="button">♙</button>
+        <button class="anPiece" data-piece="k" type="button">♚</button>
+        <button class="anPiece" data-piece="q" type="button">♛</button>
+        <button class="anPiece" data-piece="r" type="button">♜</button>
+        <button class="anPiece" data-piece="b" type="button">♝</button>
+        <button class="anPiece" data-piece="n" type="button">♞</button>
+        <button class="anPiece" data-piece="p" type="button">♟</button>
+        <button class="anPiece anErase" data-piece="" type="button">✕</button>
+      </div>
+      <div id="anBoard" class="anBoard"></div>
+      <div class="anRow">
+        <label>Ход: <select id="anTurn">
+          <option value="w">Белые</option>
+          <option value="b">Чёрные</option>
+        </select></label>
+        <label>Рокировки:
+          <input type="checkbox" id="anCastleWK" checked> K
+          <input type="checkbox" id="anCastleWQ" checked> Q
+          <input type="checkbox" id="anCastleBK" checked> k
+          <input type="checkbox" id="anCastleBQ" checked> q
+        </label>
+      </div>
+      <div class="anRow">
+        <label>en passant: <input id="anEp" maxlength="2" placeholder="-" style="width:40px"></label>
+        <label>полуходов: <input id="anHalfmove" type="number" min="0" value="0" style="width:60px"></label>
+        <label>ход №: <input id="anFullmove" type="number" min="1" value="1" style="width:60px"></label>
+      </div>
+      <div class="anRow">
+        <button id="anClearBtn" class="anBtn" type="button">Очистить</button>
+        <button id="anStartBtn" class="anBtn" type="button">Начальная</button>
+        <button id="anApplyBtn" class="anBtn accent" type="button">Применить к партии</button>
+      </div>
+    </div>
+
+    <div class="anPane" id="anPaneFen" hidden>
+      <textarea id="anFenInput" class="anText" rows="3" placeholder="Вставьте FEN..."></textarea>
+      <div class="anRow">
+        <button id="anFenLoadBtn" class="anBtn accent" type="button">Загрузить FEN</button>
+        <button id="anFenCopyBtn" class="anBtn" type="button">Скопировать текущий FEN</button>
+      </div>
+      <div id="anFenOut" class="anOut"></div>
+    </div>
+
+    <div class="anPane" id="anPanePgn" hidden>
+      <textarea id="anPgnInput" class="anText" rows="6" placeholder="Вставьте PGN..."></textarea>
+      <div class="anRow">
+        <button id="anPgnLoadBtn" class="anBtn accent" type="button">Загрузить PGN</button>
+        <button id="anPgnExportBtn" class="anBtn" type="button">Экспорт текущей партии</button>
+      </div>
+      <div id="anPgnOut" class="anOut"></div>
+    </div>
+
+    <div class="anPane" id="anPaneEngine" hidden>
+      <div class="anRow">
+        <button id="anEngineStartBtn" class="anBtn accent" type="button">Запустить анализ</button>
+        <button id="anEngineStopBtn" class="anBtn" type="button">Стоп</button>
+        <label>глубина: <input id="anDepth" type="number" min="1" max="30" value="12" style="width:60px"></label>
+      </div>
+      <div id="anEvalBar" class="anEvalBar"><div id="anEvalFill"></div><span id="anEvalText">0.00</span></div>
+      <div id="anEngineOut" class="anOut"></div>
+      <div class="anRow">
+        <button id="anBestMoveBtn" class="anBtn" type="button">Подставить лучший ход</button>
+        <button id="anEngineFromGameBtn" class="anBtn" type="button">Взять позицию из партии</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="confetti"></div>
+
+<div id="winOverlay" hidden>
+  <div class="wbox">
+    <div class="we" id="winIcon">🏆</div>
+    <div class="wt" id="winTitle">ПОБЕДА!</div>
+    <div class="ws" id="winSub">Вы обыграли соперника</div>
+    <button class="wc" id="winClose" type="button">Продолжить</button>
+    <button class="wc ghost" id="winExitBtn" type="button" style="margin-top:10px;">В главное меню</button>
+  </div>
+</div>
+
+<script src="script.js" defer></script>
+<script src="analysis.js" defer></script>
+</body>
+</html>
