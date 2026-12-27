@@ -33,6 +33,50 @@
   let bestMoveUci = null;
   let engineThinking = false;
 
+  // ============================================================
+  // ПОЛУЧЕНИЕ ФИГУРЫ ИЗ АКТИВНОГО НАБОРА
+  // ============================================================
+  function getAnalysisPieceValue(code) {
+    if (typeof window.__chessGetPieceValue === 'function') {
+      const v = window.__chessGetPieceValue(code);
+      if (v) return v;
+    }
+    try {
+      const setId = localStorage.getItem('chess_piece_set') || 'classic';
+      const custom = JSON.parse(localStorage.getItem('chess_piece_sets') || '[]');
+      const all = [
+        { id: 'classic', pieces: {
+            K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',
+            k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟' } },
+        { id: 'inverted', pieces: {
+            K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟',
+            k:'♔',q:'♕',r:'♖',b:'♗',n:'♘',p:'♙' } },
+        ...custom
+      ];
+      const set = all.find(s => s.id === setId) || all[0];
+      if (set && set.pieces && set.pieces[code]) return set.pieces[code];
+    } catch {}
+    return PIECE_UNICODE[code];
+  }
+
+  function renderAnalysisPiece(el, code) {
+    const v = getAnalysisPieceValue(code);
+    if (typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http'))) {
+      const img = document.createElement('img');
+      img.className = 'piece-img';
+      img.src = v;
+      img.alt = code;
+      img.dataset.fallback = PIECE_UNICODE[code];
+      img.onerror = () => { img.remove(); el.textContent = PIECE_UNICODE[code]; };
+      el.appendChild(img);
+    } else {
+      el.textContent = v;
+    }
+  }
+
+  // ============================================================
+  // FEN
+  // ============================================================
   function boardToFen(board) {
     let fen = '';
     for (let r = 7; r >= 0; r--) {
@@ -99,6 +143,9 @@
     renderEditorBoard();
   }
 
+  // ============================================================
+  // ГЕНЕРАЦИЯ ХОДОВ (упрощённая, для SAN-парсера)
+  // ============================================================
   function pseudoMoves(board, color) {
     const moves = [];
     for (let i = 0; i < 64; i++) {
@@ -165,6 +212,9 @@
     board[move.from] = null;
   }
 
+  // ============================================================
+  // SAN-ПАРСЕР
+  // ============================================================
   function parseSan(board, color, san) {
     san = san.replace(/[+#!?]+$/g, '');
     if (san === 'O-O' || san === '0-0') {
@@ -199,6 +249,9 @@
     return cand[0] || null;
   }
 
+  // ============================================================
+  // PGN
+  // ============================================================
   function exportPgn() {
     const hist = (window.__chessGetMoveHistory && window.__chessGetMoveHistory()) ||
                  window.__chessMoveHistory || [];
@@ -246,6 +299,9 @@
     return applied;
   }
 
+  // ============================================================
+  // РЕНДЕР РЕДАКТОРА
+  // ============================================================
   function renderEditorBoard() {
     const el = $('anBoard');
     if (!el) return;
@@ -260,7 +316,7 @@
         if (p) {
           const pc = document.createElement('div');
           pc.className = 'pc anPieceSym';
-          pc.textContent = PIECE_UNICODE[p];
+          renderAnalysisPiece(pc, p);
           sq.appendChild(pc);
         }
         sq.addEventListener('click', () => onEditorSquareClick(i));
@@ -301,7 +357,9 @@
     editFullmove = Math.max(1, parseInt($('anFullmove').value, 10) || 1);
   }
 
-  // ---------- Stockfish ----------
+  // ============================================================
+  // STOCKFISH
+  // ============================================================
   function ensureEngine() {
     if (engine && engineReady) return Promise.resolve(engine);
     return new Promise((resolve, reject) => {
@@ -357,7 +415,6 @@
     let val = 0;
     if (cp) val = parseInt(cp[1], 10) / 100;
     else if (mate) val = parseInt(mate[1], 10) > 0 ? 99 : -99;
-    // Оценка от белых: если ход чёрных, инвертируем
     if (editTurn === 'b') val = -val;
     const pct = Math.max(0, Math.min(100, 50 + val * 5));
     const fill = $('anEvalFill');
@@ -380,9 +437,8 @@
     const piece = p.toUpperCase();
     const target = editBoard[to];
     const isCapture = !!target;
-    const san = piece + (isCapture ? 'x' : '') + FILES[fileOf(to)] + RANKS[rankOf(to)] +
-                (promo ? '=' + promo.toUpperCase() : '');
-    return san;
+    return piece + (isCapture ? 'x' : '') + FILES[fileOf(to)] + RANKS[rankOf(to)] +
+           (promo ? '=' + promo.toUpperCase() : '');
   }
 
   async function runEngine() {
@@ -459,6 +515,9 @@
     }
   }
 
+  // ============================================================
+  // ВКЛАДКИ И ПАЛИТРА
+  // ============================================================
   function bindTabs() {
     document.querySelectorAll('.anTab').forEach(tab => {
       tab.addEventListener('click', () => {
@@ -471,12 +530,25 @@
     });
   }
 
+  function renderPalette() {
+    document.querySelectorAll('#anPalette .anPiece').forEach(btn => {
+      const code = btn.dataset.piece;
+      if (code === '') return;
+      btn.textContent = '';
+      renderAnalysisPiece(btn, code);
+    });
+  }
+
   function openAnalysis() {
     $('analysisModal').hidden = false;
+    renderPalette();
     renderEditorBoard();
     syncEditorControls();
   }
 
+  // ============================================================
+  // СОБЫТИЯ
+  // ============================================================
   function bindEvents() {
     $('analysisOpenBtn')?.addEventListener('click', openAnalysis);
     $('analysisInGameBtn')?.addEventListener('click', openAnalysis);
@@ -547,6 +619,7 @@
 
   function init() {
     loadFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+    renderPalette();
     bindEvents();
     console.log('✅ analysis.js загружен: FEN/PGN, редактор, Stockfish WASM');
   }
