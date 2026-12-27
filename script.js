@@ -998,23 +998,39 @@ function setupBoardDragAndDrop() {
     ]);
   }
 
-  function onRemoteMove(data) {
+    function onRemoteMove(data) {
     if (data.fromId === myId || !state) return;
     if (gameOver || mode !== 'multiplayer') return;
     const legal = legalMoves(state);
-    const move = legal.find(m => m.from === data.from && m.to === data.to &&
-      (m.promo || null) === data.promo && (m.castle || null) === data.castle);
-    if (move) performMove(move, false);
+    const move = legal.find(m =>
+      m.from === data.from &&
+      m.to === data.to &&
+      (m.promo || null) === (data.promo || null)
+    );
+    if (move) {
+      performMove(move, false);
+    } else {
+      // Если позиции разошлись — автоматически запрашиваем синхронизацию
+      if (mqttClient && roomCode) {
+        mqttClient.publish(`chess/${roomCode}/sync`, JSON.stringify({ id: myId }));
+      }
+    }
   }
+
   function onRemoteMeta(data) {
     if (data.id === myId) return;
+    const isNew = oppInfo.name !== data.name;
     oppInfo = { name: data.name || 'Соперник', avatar: data.avatar || '' };
     updateLabels();
-    renderBoard();
     $('connStatus').textContent = 'Подключено';
     $('connStatus').className = 'pill ok';
-    addChatMsg('Система', 'Соперник подключился: ' + oppInfo.name, false);
+    // Отправляем свои данные в ответ, чтобы первый игрок тоже увидел нас
+    if (isNew) {
+      publishMeta();
+      addChatMsg('Система', 'Соперник подключился: ' + oppInfo.name, false);
+    }
   }
+
   function onRemoteChat(data) {
     if (data.id === myId) return;
     addChatMsg(data.name || 'Соперник', data.text, false);
