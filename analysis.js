@@ -33,73 +33,6 @@
   let bestMoveUci = null;
   let engineThinking = false;
 
-  function getAnalysisPieceValue(code) {
-    const isValid = v => {
-      if (typeof v !== 'string') return false;
-      const t = v.trim();
-      if (!t) return false;
-      if (t.startsWith('data:') && t.length < 50) return false;
-      return true;
-    };
-
-    if (typeof window.__chessGetPieceValue === 'function') {
-      try {
-        const v = window.__chessGetPieceValue(code);
-        if (isValid(v)) return v;
-      } catch {}
-    }
-    try {
-      const setId = localStorage.getItem('chess_piece_set') || 'classic';
-      const custom = JSON.parse(localStorage.getItem('chess_piece_sets') || '[]');
-      const all = [
-        { id: 'classic', pieces: {
-            K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',
-            k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟' } },
-        { id: 'inverted', pieces: {
-            K:'♚',Q:'♛',R:'♜',B:'♝',N:'♞',P:'♟',
-            k:'♔',q:'♕',r:'♖',b:'♗',n:'♘',p:'♙' } },
-        ...custom
-      ];
-      const set = all.find(s => s.id === setId) || all[0];
-      const v = set && set.pieces && set.pieces[code];
-      if (isValid(v)) return v;
-    } catch {}
-    return PIECE_UNICODE[code];
-  }
-
-  function renderAnalysisPiece(el, code) {
-    el.innerHTML = '';
-    const v = getAnalysisPieceValue(code);
-    if (typeof v === 'string' && (v.startsWith('data:') || v.startsWith('http'))) {
-      const img = document.createElement('img');
-      img.className = 'piece-img';
-      img.style.width = '100%';
-      img.style.height = '100%';
-      img.style.objectFit = 'contain';
-      img.style.display = 'block';
-      img.alt = code;
-      img.dataset.fallback = PIECE_UNICODE[code];
-
-      let done = false;
-      const fallback = () => {
-        if (done) return;
-        done = true;
-        img.remove();
-        el.textContent = PIECE_UNICODE[code];
-      };
-      img.onerror = fallback;
-      img.onload = () => { if (img.naturalWidth === 0) fallback(); };
-      img.src = v;
-      el.appendChild(img);
-
-      setTimeout(() => {
-        if (!done && img.isConnected && img.naturalWidth === 0) fallback();
-      }, 300);
-    } else {
-      el.textContent = PIECE_UNICODE[code];
-    }
-  }
-
   function boardToFen(board) {
     let fen = '';
     for (let r = 7; r >= 0; r--) {
@@ -313,29 +246,131 @@
     return applied;
   }
 
-  function renderEditorBoard() {
-    const el = $('anBoard');
-    if (!el) return;
-    el.innerHTML = '';
-    for (let r = 7; r >= 0; r--) {
-      for (let f = 0; f < 8; f++) {
-        const i = idx(f, r);
-        const sq = document.createElement('div');
-        sq.className = 'sq ' + (((f + r) % 2 === 1) ? 'light' : 'dark');
-        sq.dataset.idx = i;
-        const p = editBoard[i];
-        if (p) {
-          const pc = document.createElement('div');
-          pc.className = 'pc anPieceSym';
-          renderAnalysisPiece(pc, p);
-          sq.appendChild(pc);
-        }
-        sq.addEventListener('click', () => onEditorSquareClick(i));
-        el.appendChild(sq);
+function renderPieceNode(el, code) {
+  el.innerHTML = '';
+  const getVal = window.__chessGetPieceValue;
+  const v = getVal ? getVal(code) : PIECE_UNICODE[code];
+  const isImg = typeof v === 'string' &&
+    (v.startsWith('data:') || v.startsWith('http'));
+
+  if (isImg) {
+    const img = document.createElement('img');
+    img.className = 'piece-img';
+    img.src = v;
+    el.appendChild(img);
+  } else {
+    el.textContent = v;
+  }
+}
+
+function updatePalettePieces() {
+  document.querySelectorAll('#anPalette .anPiece')
+    .forEach(btn => {
+      const code = btn.dataset.piece;
+      if (code) renderPieceNode(btn, code);
+    });
+}
+
+function renderEditorBoard() {
+  const el = $('anBoard');
+  if (!el) return;
+  el.innerHTML = '';
+  for (let r = 7; r >= 0; r--) {
+    for (let f = 0; f < 8; f++) {
+      const i = idx(f, r);
+      const sq = document.createElement('div');
+      const light = (f + r) % 2 === 1;
+      sq.className = 'sq ' + (light ? 'light' : 'dark');
+      sq.dataset.idx = i;
+      const p = editBoard[i];
+      if (p) {
+        const pc = document.createElement('div');
+        const cls = isWhite(p) ? 'w' : 'b';
+        pc.className = 'pc anPieceSym ' + cls;
+        renderPieceNode(pc, p);
+        sq.appendChild(pc);
       }
+      sq.addEventListener('click', () => {
+        onEditorSquareClick(i);
+      });
+      el.appendChild(sq);
     }
   }
+}
 
+  function setupEditorDragAndDrop() {
+    const boardEl = $('anBoard');
+    if (!boardEl) return;
+    let dragFrom = null;
+    let ghostEl = null;
+    let srcPcEl = null;
+    let hoverSq = null;
+    let moved = false;
+
+    boardEl.addEventListener('pointerdown', e => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const sq = e.target.closest('.sq');
+      if (!sq) return;
+      const i = Number(sq.dataset.idx);
+      const p = editBoard[i];
+      if (!p) return;
+
+      dragFrom = i;
+      moved = false;
+      srcPcEl = sq.querySelector('.pc');
+      if (!srcPcEl) return;
+
+      const rect = sq.getBoundingClientRect();
+      ghostEl = srcPcEl.cloneNode(true);
+      ghostEl.className = srcPcEl.className + ' dragging-ghost';
+      ghostEl.style.width = rect.width + 'px';
+      ghostEl.style.height = rect.height + 'px';
+      ghostEl.style.fontSize = getComputedStyle(sq).fontSize;
+      ghostEl.style.left = e.clientX + 'px';
+      ghostEl.style.top = e.clientY + 'px';
+      ghostEl.style.display = 'none';
+      document.body.appendChild(ghostEl);
+    });
+
+    window.addEventListener('pointermove', e => {
+      if (dragFrom === null || !ghostEl) return;
+      moved = true;
+      ghostEl.style.display = 'flex';
+      if (srcPcEl) srcPcEl.classList.add('dragging-src');
+
+      ghostEl.style.left = e.clientX + 'px';
+      ghostEl.style.top = e.clientY + 'px';
+
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const sq = el ? el.closest('#anBoard .sq') : null;
+      if (hoverSq && hoverSq !== sq) hoverSq.classList.remove('drag-over');
+      hoverSq = sq;
+      if (hoverSq) hoverSq.classList.add('drag-over');
+    });
+
+    window.addEventListener('pointerup', e => {
+      if (dragFrom === null) return;
+      if (ghostEl) { ghostEl.remove(); ghostEl = null; }
+      if (srcPcEl) { srcPcEl.classList.remove('dragging-src'); srcPcEl = null; }
+      if (hoverSq) { hoverSq.classList.remove('drag-over'); hoverSq = null; }
+
+      const from = dragFrom;
+      dragFrom = null;
+
+      if (!moved) return;
+
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const sq = el ? el.closest('#anBoard .sq') : null;
+      const piece = editBoard[from];
+      editBoard[from] = null;
+
+      if (sq) {
+        const to = Number(sq.dataset.idx);
+        editBoard[to] = piece;
+      }
+      renderEditorBoard();
+    });
+  }
   function onEditorSquareClick(i) {
     if (selectedPiece === '') editBoard[i] = null;
     else editBoard[i] = selectedPiece;
@@ -368,6 +403,7 @@
     editFullmove = Math.max(1, parseInt($('anFullmove').value, 10) || 1);
   }
 
+  // ---------- Stockfish ----------
   function ensureEngine() {
     if (engine && engineReady) return Promise.resolve(engine);
     return new Promise((resolve, reject) => {
@@ -423,6 +459,7 @@
     let val = 0;
     if (cp) val = parseInt(cp[1], 10) / 100;
     else if (mate) val = parseInt(mate[1], 10) > 0 ? 99 : -99;
+    // Оценка от белых: если ход чёрных, инвертируем
     if (editTurn === 'b') val = -val;
     const pct = Math.max(0, Math.min(100, 50 + val * 5));
     const fill = $('anEvalFill');
@@ -445,8 +482,9 @@
     const piece = p.toUpperCase();
     const target = editBoard[to];
     const isCapture = !!target;
-    return piece + (isCapture ? 'x' : '') + FILES[fileOf(to)] + RANKS[rankOf(to)] +
-           (promo ? '=' + promo.toUpperCase() : '');
+    const san = piece + (isCapture ? 'x' : '') + FILES[fileOf(to)] + RANKS[rankOf(to)] +
+                (promo ? '=' + promo.toUpperCase() : '');
+    return san;
   }
 
   async function runEngine() {
@@ -482,12 +520,38 @@
     if (from < 0 || to < 0) return;
     const p = editBoard[from];
     if (!p) return;
+
+    const boardEl = $('anBoard');
+    const fromSq = boardEl?.querySelector(`[data-idx="${from}"]`);
+    const toSq = boardEl?.querySelector(`[data-idx="${to}"]`);
+    const fromRect = fromSq ? fromSq.getBoundingClientRect() : null;
+    const toRect = toSq ? toSq.getBoundingClientRect() : null;
+
     editBoard[to] = promo ? (isWhite(p) ? promo.toUpperCase() : promo) : p;
     editBoard[from] = null;
     editTurn = other(editTurn);
     editEp = null;
     renderEditorBoard();
     syncEditorControls();
+
+    // Плавный перелёт фигуры при подстановке лучшего хода
+    if (fromRect && toRect && boardEl) {
+      const movedPc = boardEl.querySelector(`[data-idx="${to}"] .pc`);
+      if (movedPc) {
+        const dx = fromRect.left - toRect.left;
+        const dy = fromRect.top - toRect.top;
+        movedPc.style.transition = 'none';
+        movedPc.style.transform = `translate(${dx}px, ${dy}px)`;
+        movedPc.style.zIndex = '15';
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            movedPc.style.transition = 'transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)';
+            movedPc.style.transform = '';
+            setTimeout(() => { if (movedPc) movedPc.style.zIndex = ''; }, 230);
+          });
+        });
+      }
+    }
   }
 
   function takePositionFromGame() {
@@ -535,22 +599,14 @@
     });
   }
 
-  function renderPalette() {
-    document.querySelectorAll('#anPalette .anPiece').forEach(btn => {
-      const code = btn.dataset.piece;
-      if (code === '') return;
-      renderAnalysisPiece(btn, code);
-    });
-  }
-
   function openAnalysis() {
     $('analysisModal').hidden = false;
-    renderPalette();
     renderEditorBoard();
     syncEditorControls();
   }
 
   function bindEvents() {
+    setupEditorDragAndDrop();
     $('analysisOpenBtn')?.addEventListener('click', openAnalysis);
     $('analysisInGameBtn')?.addEventListener('click', openAnalysis);
     window.addEventListener('chess:open-analysis', openAnalysis);
@@ -621,8 +677,6 @@
   function init() {
     loadFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
     bindEvents();
-    setTimeout(renderPalette, 0);
-    setTimeout(renderPalette, 500);
     console.log('✅ analysis.js загружен: FEN/PGN, редактор, Stockfish WASM');
   }
 

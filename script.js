@@ -582,6 +582,80 @@
     }
     updateLabels();
   }
+function setupBoardDragAndDrop() {
+    const boardEl = $('board');
+    let dragFrom = null;
+    let ghostEl = null;
+    let srcPcEl = null;
+    let hoverSq = null;
+
+    boardEl.addEventListener('pointerdown', e => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (gameOver || !state) return;
+      if (mode === 'bot' && state.turn !== myColor) return;
+      if (mode === 'multiplayer' && state.turn !== myColor) return;
+
+      const sq = e.target.closest('.sq');
+      if (!sq) return;
+      const i = Number(sq.dataset.idx);
+      const p = state.board[i];
+      if (!p || colorOf(p) !== state.turn) return;
+
+      dragFrom = i;
+      selectedSq = i;
+      legalMovesList = legalMoves(state).filter(m => m.from === i);
+      renderBoard();
+
+      const freshSq = boardEl.querySelector(`[data-idx="${i}"]`);
+      srcPcEl = freshSq?.querySelector('.pc');
+      if (!srcPcEl) return;
+
+      const rect = freshSq.getBoundingClientRect();
+      ghostEl = srcPcEl.cloneNode(true);
+      ghostEl.className = srcPcEl.className + ' dragging-ghost';
+      ghostEl.style.width = rect.width + 'px';
+      ghostEl.style.height = rect.height + 'px';
+      ghostEl.style.fontSize = getComputedStyle(freshSq).fontSize;
+      ghostEl.style.left = e.clientX + 'px';
+      ghostEl.style.top = e.clientY + 'px';
+      document.body.appendChild(ghostEl);
+      srcPcEl.classList.add('dragging-src');
+    });
+
+    window.addEventListener('pointermove', e => {
+      if (dragFrom === null || !ghostEl) return;
+      ghostEl.style.left = e.clientX + 'px';
+      ghostEl.style.top = e.clientY + 'px';
+
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const sq = el ? el.closest('#board .sq') : null;
+      if (hoverSq && hoverSq !== sq) hoverSq.classList.remove('drag-over');
+      hoverSq = sq;
+      if (hoverSq) hoverSq.classList.add('drag-over');
+    });
+
+    window.addEventListener('pointerup', e => {
+      if (dragFrom === null) return;
+      if (ghostEl) { ghostEl.remove(); ghostEl = null; }
+      if (srcPcEl) { srcPcEl.classList.remove('dragging-src'); srcPcEl = null; }
+      if (hoverSq) { hoverSq.classList.remove('drag-over'); hoverSq = null; }
+
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const sq = el ? el.closest('#board .sq') : null;
+      const from = dragFrom;
+      dragFrom = null;
+
+      if (sq) {
+        const to = Number(sq.dataset.idx);
+        if (to !== from) {
+          const move = legalMovesList.find(m => m.from === from && m.to === to);
+          if (move) {
+            tryMakeMove({ ...move, _wasDragged: true });
+          }
+        }
+      }
+    });
+  }
 
   function onSquareClick(i) {
     if (gameOver || !state) return;
@@ -619,6 +693,12 @@
   }
 
   function performMove(move, isLocal) {
+    const boardEl = $('board');
+    const fromSq = boardEl?.querySelector(`[data-idx="${move.from}"]`);
+    const toSq = boardEl?.querySelector(`[data-idx="${move.to}"]`);
+    const fromRect = fromSq ? fromSq.getBoundingClientRect() : null;
+    const toRect = toSq ? toSq.getBoundingClientRect() : null;
+
     const san = moveToSAN(state, move);
     const beforeState = cloneState(state);
     makeMove(state, move);
@@ -630,12 +710,32 @@
     renderBoard();
     updateLabels();
 
+    // Плавная анимация перелёта фигуры
+    if (fromRect && toRect && !move._wasDragged) {
+      const movedPc = boardEl.querySelector(`[data-idx="${move.to}"] .pc`);
+      if (movedPc) {
+        const dx = fromRect.left - toRect.left;
+        const dy = fromRect.top - toRect.top;
+        movedPc.style.transition = 'none';
+        movedPc.style.transform = `translate(${dx}px, ${dy}px)`;
+        movedPc.style.zIndex = '15';
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            movedPc.style.transition = 'transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)';
+            movedPc.style.transform = '';
+            setTimeout(() => { if (movedPc) movedPc.style.zIndex = ''; }, 230);
+          });
+        });
+      }
+    }
+
     if (isLocal && mode === 'multiplayer') publishMove(move);
     if (checkGameEnd()) return;
     if (mode === 'bot' && state.turn !== myColor && !gameOver) {
       setTimeout(botMove, 300);
     }
   }
+
 
   function showPromotion(color, cb) {
     const promo = $('promo');
@@ -1454,7 +1554,8 @@
   }
 
   function bindEvents() {
-    $('nicknameInput').addEventListener('input', e => {
+      setupBoardDragAndDrop();
+      $('nicknameInput').addEventListener('input', e => {
       myInfo.name = e.target.value || 'Вы';
       localStorage.setItem('chess_nick', e.target.value);
       if (state) updateLabels();
