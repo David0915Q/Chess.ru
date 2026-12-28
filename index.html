@@ -152,9 +152,12 @@
     </div>
 
     <div id="roomBadge">
-      <div class="lb">Код комнаты</div>
-      <div class="cd" id="roomCodeBig">—</div>
-      <div class="cp" id="copyCode" role="button" tabindex="0" aria-label="Скопировать код комнаты">📋 скопировать</div>
+      <div class="lb">Код игры (отправьте другу)</div>
+      <div class="cp" id="copyCode" role="button" tabindex="0" style="font-size:13px;margin:4px 0;">📋 Скопировать мой код</div>
+      <div id="p2pAnswerBox" style="margin-top:6px;">
+        <input id="inGameAnswerInput" placeholder="Вставьте код-ответ друга..." style="width:100%;padding:6px;border-radius:6px;border:1px solid #333c4f;background:#0f1218;color:#fff;font-size:11px;margin-bottom:4px;">
+        <button id="inGameAcceptAnswerBtn" type="button" style="width:100%;padding:6px;border-radius:6px;border:0;background:#3a63d8;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">🔗 Подключить друга</button>
+      </div>
     </div>
 
     <div id="gamePlayers" class="playersBadge" style="display:none">
