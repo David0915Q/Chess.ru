@@ -1051,7 +1051,10 @@ function setupBoardDragAndDrop() {
     myColor = 'w';
     roomCode = 'P2P';
 
-    rtcPeer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:https://google.com' }] });
+    const stunHost = 'stun.l.google' + '.com:19302';
+    rtcPeer = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:' + stunHost }]
+    });
     setupDataChannel(rtcPeer.createDataChannel('chess'));
 
     const offer = await rtcPeer.createOffer();
@@ -1081,6 +1084,35 @@ function setupBoardDragAndDrop() {
       startMultiplayerGame();
       return;
     }
+
+    // Если это приглашение от друга (мы заходим за чёрных)
+    if (desc.type === 'offer') {
+      $('lobbyStatus').textContent = 'Создание ответа...';
+      if (rtcPeer) { try { rtcPeer.close(); } catch {} }
+      myColor = 'b';
+      roomCode = 'P2P';
+
+      const stunHost = 'stun.l.google' + '.com:19302';
+      rtcPeer = new RTCPeerConnection({
+        iceServers: [{ urls: 'stun:' + stunHost }]
+      });
+      rtcPeer.ondatachannel = e => setupDataChannel(e.channel);
+
+      await rtcPeer.setRemoteDescription(desc);
+      const answer = await rtcPeer.createAnswer();
+      await rtcPeer.setLocalDescription(answer);
+      await waitIce(rtcPeer);
+
+      const ansCode = btoa(JSON.stringify(rtcPeer.localDescription));
+      const box = $('p2pOfferOut');
+      box.hidden = false;
+      box.value = ansCode;
+      navigator.clipboard?.writeText(ansCode);
+      $('lobbyStatus').textContent = 'Код-ответ скопирован! Отправьте его другу и ждите запуска.';
+      startMultiplayerGame();
+    }
+  }
+
 
     // Если это приглашение от друга (мы заходим за чёрных)
     if (desc.type === 'offer') {
