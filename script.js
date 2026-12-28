@@ -1139,6 +1139,7 @@ function setupBoardDragAndDrop() {
     }
   }
 
+
   function quickPlay() {
     createRoom();
   }
