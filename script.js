@@ -1114,32 +1114,6 @@ function setupBoardDragAndDrop() {
   }
 
 
-    // Если это приглашение от друга (мы заходим за чёрных)
-    if (desc.type === 'offer') {
-      $('lobbyStatus').textContent = 'Создание ответа...';
-      if (rtcPeer) { try { rtcPeer.close(); } catch {} }
-      myColor = 'b';
-      roomCode = 'P2P';
-
-      rtcPeer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:https://google.com' }] });
-      rtcPeer.ondatachannel = e => setupDataChannel(e.channel);
-
-      await rtcPeer.setRemoteDescription(desc);
-      const answer = await rtcPeer.createAnswer();
-      await rtcPeer.setLocalDescription(answer);
-      await waitIce(rtcPeer);
-
-      const ansCode = btoa(JSON.stringify(rtcPeer.localDescription));
-      const box = $('p2pOfferOut');
-      box.hidden = false;
-      box.value = ansCode;
-      navigator.clipboard?.writeText(ansCode);
-      $('lobbyStatus').textContent = 'Код-ответ скопирован! Отправьте его другу и ждите запуска.';
-      startMultiplayerGame();
-    }
-  }
-
-
   function quickPlay() {
     createRoom();
   }
