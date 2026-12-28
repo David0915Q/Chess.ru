@@ -1579,21 +1579,22 @@ function setupBoardDragAndDrop() {
         selectedSq = null; legalMovesList = [];
         window.__chessMoveHistory = moveHistory;
         renderBoard();
-        if (mqttClient && roomCode)
-          mqttClient.publish(`chess/${roomCode}/state`, JSON.stringify({
-            board: state.board, turn: state.turn, castling: state.castling,
-            ep: state.ep, halfmove: state.halfmove, id: myId
-          }));
+        sendNet({
+          type: 'state', board: state.board, turn: state.turn,
+          castling: state.castling, ep: state.ep, halfmove: state.halfmove, id: myId
+        });
       }
     });
+
     $('syncBtn').addEventListener('click', () => {
-      if (mode === 'multiplayer' && mqttClient && roomCode) {
-        mqttClient.publish(`chess/${roomCode}/sync`, JSON.stringify({ id: myId }));
+      if (mode === 'multiplayer') {
+        sendNet({ type: 'sync', id: myId });
         addChatMsg('Система', 'Sync запрошен', false);
       } else {
         renderBoard();
       }
     });
+
     $('drawBtn').addEventListener('click', offerDraw);
     $('resignBtn').addEventListener('click', resign);
     $('leaveBtn').addEventListener('click', leaveGame);
@@ -1613,10 +1614,12 @@ function setupBoardDragAndDrop() {
 
     $('acceptDrawBtn').addEventListener('click', () => {
       $('drawModal').hidden = true;
-      if (mode === 'multiplayer' && mqttClient && roomCode)
-        mqttClient.publish(`chess/${roomCode}/draw`, JSON.stringify({ id: myId, accept: true }));
+      if (mode === 'multiplayer') {
+        sendNet({ type: 'draw', id: myId, accept: true });
+      }
       endGame('draw', 'Ничья по договорённости');
     });
+
     $('declineDrawBtn').addEventListener('click', () => { $('drawModal').hidden = true; });
 
     $('customToggleLobbyBtn').addEventListener('click', () => {
