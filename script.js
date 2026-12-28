@@ -1152,30 +1152,22 @@ function setupBoardDragAndDrop() {
     }
     if (mode === 'multiplayer') {
       drawOfferPending = true;
-      if (mqttClient && roomCode)
-        mqttClient.publish(`chess/${roomCode}/draw`, JSON.stringify({ id: myId }));
+      sendNet({ type: 'draw', id: myId });
       addChatMsg('Система', 'Предложение ничьей отправлено', false);
     }
   }
 
+
   function leaveGame() {
-    if (mqttClient && roomCode) {
-      try {
-        mqttClient.publish(`chess/${roomCode}/leave`, JSON.stringify({ id: myId }), {}, () => {
-          try { mqttClient.end(); } catch {}
-        });
-      } catch {}
+    sendNet({ type: 'leave', id: myId });
+    if (rtcChannel) {
+      try { rtcChannel.close(); } catch {}
+      rtcChannel = null;
     }
-    if (mqttClient && mqttMsgHandler) {
-      try { mqttClient.removeListener('message', mqttMsgHandler); } catch {}
-      mqttMsgHandler = null;
+    if (rtcPeer) {
+      try { rtcPeer.close(); } catch {}
+      rtcPeer = null;
     }
-    if (mmHandler && mqttClient) {
-      try { mqttClient.removeListener('message', mmHandler); } catch {}
-      mmHandler = null;
-    }
-    if (mmTimer) { clearTimeout(mmTimer); mmTimer = null; }
-    mqttClient = null;
     roomCode = null;
     state = null;
     mode = null;
@@ -1184,6 +1176,7 @@ function setupBoardDragAndDrop() {
     $('winOverlay').hidden = true;
     showLobbyMain();
   }
+
 
   const REVIEW_ICONS = {
     book:       { file: 'GR/book_32x.png',       emoji: '📖' },
