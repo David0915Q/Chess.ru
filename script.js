@@ -1643,15 +1643,12 @@ function setupBoardDragAndDrop() {
     $('createBtn').addEventListener('click', createRoom);
     $('joinBtn').addEventListener('click', joinRoom);
     $('quickPlayBtn').addEventListener('click', quickPlay);
-    $('cancelMMBtn').addEventListener('click', () => {
+    $('cancelMMBtn').addEventListener('click', async () => {
       $('mmModal').hidden = true;
-      if (mmTimer) { clearTimeout(mmTimer); mmTimer = null; }
-      if (mmHandler && mqttClient) {
-        try { mqttClient.removeListener('message', mmHandler); } catch {}
-        mmHandler = null;
-      }
-      if (mqttClient) { try { mqttClient.end(); } catch {} mqttClient = null; }
+      if (mmPollTimer) { clearInterval(mmPollTimer); mmPollTimer = null; }
+      try { await fetch(`${DB_URL}/queue.json`, { method: 'DELETE' }); } catch {}
     });
+
 
     $('newGameBtn').addEventListener('click', () => {
       if (mode === 'bot' && botLevel) {
