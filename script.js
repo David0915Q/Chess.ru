@@ -1114,8 +1114,84 @@ function setupBoardDragAndDrop() {
   }
 
 
-  function quickPlay() {
-    createRoom();
+  const DB_URL = 'https://chess-ru-awesomedavid-default-rtdb.europe-west1.firebasedatabase.app';
+  let mmPollTimer = null;
+
+  async function quickPlay() {
+    $('mmModal').hidden = false;
+    $('mmStatus').textContent = 'Поиск соперника в очереди...';
+    if (rtcPeer) { try { rtcPeer.close(); } catch {} }
+
+    const stunHost = 'stun.l.google' + '.com:19302';
+    const iceCfg = { iceServers: [{ urls: 'stun:' + stunHost }] };
+
+    try {
+      // 1. Проверяем, ждёт ли уже кто-то в очереди
+      const res = await fetch(`${DB_URL}/queue.json`);
+      const waiting = await res.json();
+
+      if (waiting && waiting.offer && waiting.id !== myId && (Date.now() - waiting.ts < 30000)) {
+        // Нашли 1-го игрока! Заходим к нему за чёрных
+        $('mmStatus').textContent = 'Соперник найден! Подключаемся...';
+        await fetch(`${DB_URL}/queue.json`, { method: 'DELETE' });
+
+        myColor = 'b';
+        roomCode = 'AUTO';
+        rtcPeer = new RTCPeerConnection(iceCfg);
+        rtcPeer.ondatachannel = e => setupDataChannel(e.channel);
+
+        await rtcPeer.setRemoteDescription(JSON.parse(waiting.offer));
+        const answer = await rtcPeer.createAnswer();
+        await rtcPeer.setLocalDescription(answer);
+        await waitIce(rtcPeer);
+
+        // Отправляем ответ 1-му игроку через базу
+        await fetch(`${DB_URL}/answers/${waiting.id}.json`, {
+          method: 'PUT',
+          body: JSON.stringify({ answer: JSON.stringify(rtcPeer.localDescription) })
+        });
+
+        $('mmModal').hidden = true;
+        startMultiplayerGame();
+        if ($('p2pAnswerBox')) $('p2pAnswerBox').hidden = true;
+      } else {
+        // Никого нет — встаём в очередь 1-м игроком (за белых)
+        myColor = 'w';
+        roomCode = 'AUTO';
+        rtcPeer = new RTCPeerConnection(iceCfg);
+        setupDataChannel(rtcPeer.createDataChannel('chess'));
+
+        const offer = await rtcPeer.createOffer();
+        await rtcPeer.setLocalDescription(offer);
+        await waitIce(rtcPeer);
+
+        await fetch(`${DB_URL}/queue.json`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            id: myId,
+            offer: JSON.stringify(rtcPeer.localDescription),
+            ts: Date.now()
+          })
+        });
+
+        // Ждём, пока 2-й игрок пришлёт ответ
+        mmPollTimer = setInterval(async () => {
+          if ($('mmModal').hidden) { clearInterval(mmPollTimer); return; }
+          const ansRes = await fetch(`${DB_URL}/answers/${myId}.json`);
+          const ansData = await ansRes.json();
+          if (ansData && ansData.answer) {
+            clearInterval(mmPollTimer);
+            await fetch(`${DB_URL}/answers/${myId}.json`, { method: 'DELETE' });
+            await rtcPeer.setRemoteDescription(JSON.parse(ansData.answer));
+            $('mmModal').hidden = true;
+            startMultiplayerGame();
+            if ($('p2pAnswerBox')) $('p2pAnswerBox').hidden = true;
+          }
+        }, 1500);
+      }
+    } catch (e) {
+      $('mmStatus').textContent = 'Ошибка поиска: ' + e.message;
+    }
   }
 
   function startMultiplayerGame() {
